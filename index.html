@@ -476,7 +476,7 @@ function drawTargets() {
     X.save(); X.translate(p[0], p[1]);
     if (t.kind === 'body') {
       if (R < 1.8) { const m = PMAG[t.id]; glowPoint(0, 0, 8 + m * 2.2, PCI[t.id], .95); if (t.id !== 'moon' && fov > 3) { X.setTransform(ST.dpr, 0, 0, ST.dpr, 0, 0); X.translate(0, 0); spikes(p[0], p[1], 26 + m * 4, .45); } drawn = false; }
-      else { if (R < 5) glowPoint(0, 0, R * 8, PCI[t.id], .5); drawn = drawBodyDisc(t, R); if (R * 2 > 16 && ST.exp > 1.05) { X.globalAlpha = Math.min(.5, (ST.exp - 1) * .5); X.globalCompositeOperation = 'lighter'; drawBodyDisc(t, R); } }
+      else { if (R < 5) glowPoint(0, 0, R * 8, PCI[t.id], .5); if (GLB.ok) drawn = drawBodyGL(t, R, p[0], p[1]); else { drawn = drawBodyDisc(t, R); if (R * 2 > 16 && ST.exp > 1.05) { X.globalAlpha = Math.min(.5, (ST.exp - 1) * .5); X.globalCompositeOperation = 'lighter'; drawBodyDisc(t, R); } } }
     } else if (t.kind === 'gal' || t.kind === 'quintet') {
       const D = 2 * R / .88, img = GAL[t.id], a = smooth(5, 26, D);
       if (D < 90) glowPoint(0, 0, Math.max(7, D * 1.8), 2, (1 - smooth(10, 90, D)) * .55 * Math.min(1.5, ST.exp));
@@ -524,6 +524,168 @@ function drawEyepiece(e) {
   }
   X.restore();
 }
+/* ============ WEBGL PLANET SHADERS (sonsuz detay) ============ */
+const GLB = { ok: false, c: null, gl: null, U: {}, w: 0, h: 0 };
+const VS = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 u_c;uniform float u_R,u_phi,u_time,u_rot,u_ir,u_body,u_exp;uniform vec3 u_L,u_a,u_e1,u_e2;
+const float PI=3.14159265;
+float gAlb;
+float h13(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+vec3 h33(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.xxy+p.yxx)*p.zyx);}
+float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+ return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
+            mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbmg(vec3 p,float pp,float g){float s=0.,a=.5,f=1.;for(int i=0;i<8;i++){float fd=1.-smoothstep(.2,.5,f*pp);s+=a*(vn(p*f+float(i)*17.3)-.5)*fd;f*=2.;a*=g;}return s+.5;}
+float fbm(vec3 p,float pp){return fbmg(p,pp,.5);}
+vec3 pal(float x){x=clamp(x,0.,1.);
+ vec3 c=mix(vec3(.03,.05,.16),vec3(.16,.30,.62),smoothstep(0.,.25,x));
+ c=mix(c,vec3(.28,.74,.82),smoothstep(.25,.5,x));c=mix(c,vec3(.93,.93,.96),smoothstep(.5,.72,x));
+ c=mix(c,vec3(1.,.66,.9),smoothstep(.72,.88,x));return mix(c,vec3(1.,.96,1.),smoothstep(.88,1.,x));}
+vec3 toLocal(vec3 n,float ph){float x=dot(n,u_e1),y=dot(n,u_a),z=dot(n,u_e2);float c=cos(ph),s=sin(ph);return vec3(c*x+s*z,y,-s*x+c*z);}
+float crh(vec3 p,float s,float pix,float sd){
+ vec3 P=p*s,ci=floor(P),f=P-ci,h=h33(ci+sd);
+ if(h.x>.6)return 0.;
+ vec3 c=vec3(.3)+h*.4;float rad=.11+.18*h.y;float d=length(f-c)/rad;
+ float dpx=2.*rad/s/pix;float fade=smoothstep(1.5,5.,dpx);if(fade<=0.)return 0.;
+ float dep=.2*rad/s*fade;float r;
+ if(d<1.){r=-dep*(1.-d*d);if(h.z>.82&&dpx>14.)gAlb+=.07*smoothstep(1.,.6,d)*fade;}
+ else if(d<1.4){r=dep*.35*exp(-(d-1.)*7.);if(h.z>.82)gAlb+=.05*exp(-(d-1.)*5.)*fade;}
+ else r=0.;
+ return r;}
+float moonH(vec3 q,float pix){float h=0.,s=3.;for(int k=0;k<10;k++){h+=crh(q,s,pix,float(k)*13.7);s*=2.;}return h+.012*(fbm(q*5.,pix*5.)-.5);}
+float mare(vec2 ll,vec4 b,float nz){return smoothstep(1.,.5,length((ll-b.xy)/b.zw)*(1.+.6*(nz-.5)));}
+vec3 moonCol(vec3 q,float pix){
+ vec2 ll=vec2(atan(q.x,q.z),asin(clamp(q.y,-1.,1.)))*57.29578;float nz=fbm(q*28.,pix*28.);
+ float m=0.;m=max(m,mare(ll,vec4(-16.,33.,17.,12.),nz));m=max(m,mare(ll,vec4(18.,28.,9.,8.),nz));m=max(m,mare(ll,vec4(31.,8.,14.,9.),nz));m=max(m,mare(ll,vec4(59.,17.,7.,6.),nz));
+ m=max(m,mare(ll,vec4(51.,-4.,10.,9.),nz));m=max(m,mare(ll,vec4(34.,-15.,6.,6.),nz));m=max(m,mare(ll,vec4(-57.,18.,22.,24.),nz));m=max(m,mare(ll,vec4(-17.,-21.,11.,8.),nz));
+ m=max(m,mare(ll,vec4(-39.,-24.,8.,7.),nz));m=max(m,mare(ll,vec4(3.,13.,6.,5.),nz));m=max(m,mare(ll,vec4(0.,56.,18.,4.),nz));m=max(m,mare(ll,vec4(-23.,-10.,6.,5.),nz));
+ float hi=.62+.2*(fbm(q*9.,pix*9.)-.5)+.12*(fbm(q*60.,pix*60.)-.5);
+ float lo=.3+.1*(fbm(q*14.,pix*14.)-.5);
+ float a=mix(hi,lo,m);
+ vec2 tl=ll-vec2(-11.,-43.);float ty=exp(-dot(tl,tl)/12.)*.35;float ang=atan(tl.y,tl.x);ty+=exp(-length(tl)/30.)*.25*pow(vn(vec3(ang*3.,0.,1.))*1.2,2.)*step(8.,length(tl));
+ vec2 cl=ll-vec2(-20.,10.);ty+=exp(-dot(cl,cl)/8.)*.25;
+ return vec3(a+ty);}
+float ringOp(float r,float pix){
+ if(r<1.24||r>2.27)return 0.;
+ float n1=vn(vec3(r*60.,1.3,2.1)),n2=vn(vec3(r*220.,.7,3.3))*(1.-smoothstep(.3,.7,220.*pix)),n3=vn(vec3(r*900.,.2,.4))*(1.-smoothstep(.3,.7,900.*pix));
+ float t=.55*n1+.3*n2+.15*n3;float o;
+ if(r<1.52)o=.1+.3*t;else if(r<1.95)o=.4+.9*t*(.6+.4*smoothstep(1.52,1.7,r));else if(r<2.03)o=.02+.06*t;else{o=.35+.55*t;if(r>2.205&&r<2.225)o*=.15;}
+ return clamp(o,0.,.98)*smoothstep(1.24,1.27,r)*smoothstep(2.27,2.245,r);}
+vec3 ringCol(float r,float pix){float t=vn(vec3(r*120.,3.3,1.))*.6+vn(vec3(r*500.,1.,2.))*.4*(1.-smoothstep(.3,.7,500.*pix));vec3 c=vec3(.9,.8,.64)*(.7+.5*t);if(r<1.52)c*=.55;else if(r>2.03)c*=.86;return c;}
+void main(){
+ vec2 pc=(gl_FragCoord.xy-u_c)/u_R;float cs=cos(u_phi),sn=sin(u_phi);pc=vec2(cs*pc.x-sn*pc.y,sn*pc.x+cs*pc.y);
+ float pix=1./u_R,r2=dot(pc,pc),rr0=sqrt(r2);float aa=smoothstep(1.+pix,1.-pix,rr0);
+ vec3 n=vec3(pc,sqrt(max(0.,1.-r2)));vec3 L=u_L;
+ vec3 col=vec3(0.);float nl=max(dot(n,L),0.);
+ if(aa>0.){
+  float x=dot(n,u_e1),y=dot(n,u_a),z=dot(n,u_e2);float lat=asin(clamp(y,-1.,1.));
+  float ph=u_rot*6.2831853;if(u_body>.5&&u_body<1.5)ph*=1.+.002*sin(lat*7.)+.001*sin(lat*13.+1.);
+  vec3 q=toLocal(n,ph);float lon=atan(q.z,q.x);float tt=u_time;
+  if(u_body<.5){ // MOON
+   vec3 t1=normalize(cross(vec3(0.,1.,0.),n)),t2=cross(n,t1);float e=pix*.9;
+   gAlb=0.;float h0=moonH(q,pix);vec3 alb=moonCol(q,pix)+gAlb;
+   float h1=moonH(toLocal(normalize(n+e*t1),0.),pix),h2=moonH(toLocal(normalize(n+e*t2),0.),pix);
+   vec3 nn=normalize(n-((h1-h0)/e)*t1-((h2-h0)/e)*t2);
+   float sh=max(dot(nn,L),0.)*smoothstep(-.03,.08,dot(n,L));
+   col=alb*(.012+1.15*sh);
+  }else if(u_body<1.5){ // JUPITER
+   vec3 w0=vec3(tt*.05,0.,tt*.03);
+   float w1=fbm(q*3.+w0,pix*3.);
+   float dl=lon+.55;dl=atan(sin(dl),cos(dl));float gx=dl*cos(lat)/.19,gy=(lat+.385)/.105,gd=length(vec2(gx,gy));
+   float latw=lat+.075*(w1-.5)+.022*(fbm(q*14.+w1*2.+w0,pix*14.)-.5)+.03*exp(-gd*gd*.22)*gx/(1.+gd);
+   float band=.5+.5*sin(latw*12.5+.9*sin(latw*4.3)+.6);
+   vec3 belt=vec3(.56,.37,.25),zone=vec3(.92,.84,.72);
+   vec3 c=mix(mix(belt,vec3(.69,.46,.31),fbm(q*10.,pix*10.)),zone,smoothstep(.25,.75,band));
+   float det=fbmg(vec3(q.x*5.,q.y*45.,q.z*5.)+vec3(0.,band*3.,0.)+w0,pix*45.,.62);
+   float det2=fbmg(q*40.+w1*3.,pix*40.,.62),det3=fbmg(q*160.+w1*5.,pix*160.,.65);
+   float fil=fbmg(vec3(q.x*10.,q.y*70.,q.z*10.)+(fbm(q*9.+w0,pix*9.)-.5)*3.,pix*70.,.66);
+   float k=.6+.65*det+.5*(det2-.5)+.4*(det3-.5);k*=.8+.5*fil;
+   c*=mix(vec3(1.),vec3(1.14,.93,.76),smoothstep(.4,.7,fbmg(q*22.,pix*22.,.6))*.8);
+   float al=abs(lat);c=mix(c,vec3(.42,.47,.56),smoothstep(1.05,1.35,al));
+   if(gd<1.7){float sw=fbm(vec3(atan(gy,gx)*1.5+gd*5.,gd*4.,tt*.02),pix*20.);c=mix(c,vec3(.77,.33,.22),smoothstep(1.15,.55,gd)*.95);if(gd>.85&&gd<1.3)c=mix(c,vec3(.93,.86,.75),.4*(1.-abs(gd-1.07)/.22));k*=.88+.3*sw;}
+   for(int i=0;i<3;i++){float fi=float(i);float ox=atan(sin(lon-(.5+fi*1.7)),cos(lon-(.5+fi*1.7)))*cos(lat)/.055,oy=(lat+.58)/.032;float od=length(vec2(ox,oy));c=mix(c,vec3(.98,.96,.92),smoothstep(1.,.35,od)*.9);}
+   for(int i=0;i<4;i++){float fi=float(i);float ox=atan(sin(lon-(.3+fi*1.4)),cos(lon-(.3+fi*1.4)))*cos(lat)/.07,oy=(lat-.27)/.02;float od=length(vec2(ox,oy));c=mix(c,vec3(.43,.25,.18),smoothstep(1.,.3,od)*.8);}
+   float lum=(.025+.975*pow(nl,.6))*(1.-.45*(1.-n.z));
+   col=c*k*lum;col+=vec3(.25,.33,.5)*pow(1.-n.z,4.)*.22*nl;
+   float au=exp(-pow((al-1.29)/.07,2.))*smoothstep(.0,.6,1.-n.z+.05);
+   col+=mix(vec3(.12,.07,.3),vec3(.05,.7,.4),u_ir)*au*(.5+u_ir*1.2);
+   if(u_ir>.5)col+=vec3(.1,.45,.3)*pow(1.-n.z,3.)*.5;
+  }else if(u_body<2.5){ // SATURN globe
+   float latw=lat+.018*(fbm(q*5.+vec3(tt*.03),pix*5.)-.5);
+   float band=.5+.5*sin(latw*17.+1.4*sin(latw*5.));
+   vec3 c=mix(vec3(.77,.64,.44),vec3(.93,.84,.63),band);
+   float det=fbmg(vec3(q.x*18.,q.y*90.,q.z*18.),pix*90.,.62),det2=fbmg(q*60.,pix*60.,.62),fil=fbmg(vec3(q.x*30.,q.y*160.,q.z*30.)+(fbm(q*12.,pix*12.)-.5)*2.,pix*160.,.64);
+   c*=(.8+.4*det+.3*(det2-.5))*(.88+.3*fil);float al=abs(lat);c=mix(c,vec3(.58,.6,.55),smoothstep(1.15,1.45,al));
+   float lum=(.025+.975*pow(nl,.6))*(1.-.4*(1.-n.z));
+   float sh=0.;float dl=dot(L,u_a);if(abs(dl)>.02){float t=-dot(n,u_a)/dl;if(t>0.){vec3 hp=n+t*L;sh=ringOp(length(hp),pix)*.85;}}
+   col=c*lum*(1.-sh);
+  }else{ // MARS
+   float a=fbm(q*5.,pix*5.);vec3 c=mix(vec3(.82,.47,.27),vec3(.64,.34,.2),a);
+   float md=smoothstep(.52,.64,fbm(q*2.6+vec3(9.,0.,3.),pix*2.6)-.1*sin(lat*2.)*0.);
+   c=mix(c,vec3(.33,.2,.15),md*.85*smoothstep(1.3,.9,abs(lat)));
+   c=mix(c,vec3(.9,.68,.48),smoothstep(.55,.8,fbm(q*3.+vec3(4.),pix*3.))*.3);
+   c*=.82+.36*fbm(q*36.,pix*36.);
+   vec3 t1=normalize(cross(vec3(0.,1.,0.),n)),t2=cross(n,t1);float e=pix*.9;
+   gAlb=0.;float h0=moonH(q*.7,pix*.7)*2.2,h1=moonH(toLocal(normalize(n+e*t1),ph)*.7,pix*.7)*2.2,h2=moonH(toLocal(normalize(n+e*t2),ph)*.7,pix*.7)*2.2;
+   vec3 nn=normalize(n-((h1-h0)/e)*t1-((h2-h0)/e)*t2);
+   float cap=abs(lat)-(1.33+.12*(fbm(q*10.,pix*10.)-.5));c=mix(c,vec3(.96,.96,.98),smoothstep(0.,.04,cap));
+   float cl=smoothstep(.58,.8,fbm(q*6.+vec3(tt*.15,0.,tt*.05),pix*6.))*.3;c=mix(c,vec3(.95,.88,.8),cl);
+   float sh=max(dot(nn,L),0.)*smoothstep(-.03,.1,dot(n,L));
+   col=c*(.015+1.05*sh);col+=vec3(.55,.5,.5)*pow(1.-n.z,4.)*.12*nl;
+  }
+  if(u_ir>.5){float lu=dot(col,vec3(.3,.59,.11))*1.25;vec3 pc2=pal(lu);col=mix(col,pc2*clamp(lu*1.6+.15,0.,1.),1.);if(u_body>.5&&u_body<1.5){float al=abs(lat);float au=exp(-pow((al-1.29)/.07,2.))*smoothstep(.0,.6,1.-n.z+.05);col+=vec3(.05,.7,.4)*au*1.2+vec3(.1,.45,.3)*pow(1.-n.z,3.)*.5;}}
+ }
+ vec3 gp=col*u_exp*aa;float alpha=aa;
+ if(u_body>1.5&&u_body<2.5){
+  vec3 a=u_a;float zr=-(a.x*pc.x+a.y*pc.y)/a.z;vec3 Q=vec3(pc,zr);float rr=length(Q);float op=ringOp(rr,pix);
+  bool front=(rr0>1.)||zr>n.z;
+  if(op>0.&&front){
+   vec3 rc=ringCol(rr,pix);float side=dot(a,L)*a.z;float lit=side>0.?1.:.18;
+   float b=dot(Q,L),c=dot(Q,Q)-1.,disc=b*b-c;float sh=0.;if(disc>0.&&(-b+sqrt(disc))>0.)sh=smoothstep(0.,.03,disc);
+   lit*=(1.-.92*sh*(side>0.?1.:.3));
+   vec3 rcol=rc*lit*1.05;
+   if(u_ir>.5){float lu=dot(rcol,vec3(.3,.59,.11))*1.2;rcol=pal(lu)*clamp(lu*1.6+.15,0.,1.);}
+   rcol*=u_exp;
+   gp=rcol*op+gp*(1.-op);alpha=op+alpha*(1.-op);
+  }
+ }
+ gl_FragColor=vec4(gp,alpha);
+}`;
+function initGL() {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 16; const gl = c.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: true }); if (!gl) return;
+    const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    gl.useProgram(pr); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW); const loc = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    for (const n of ['u_c', 'u_R', 'u_phi', 'u_time', 'u_rot', 'u_ir', 'u_body', 'u_exp', 'u_L', 'u_a', 'u_e1', 'u_e2']) GLB.U[n] = gl.getUniformLocation(pr, n);
+    GLB.c = c; GLB.gl = gl; GLB.ok = true;
+  } catch (err) { console.error('GL devre dışı:', err); GLB.ok = false; }
+}
+const BODYNUM = { moon: 0, jupiter: 1, saturn: 2, mars: 3 };
+function drawBodyGL(t, R, cx, cy) {
+  const gl = GLB.gl, U = GLB.U, id = t.id, sat = id === 'saturn', ext = (sat ? 2.4 : 1.03) * R, W = ST.W, H = ST.H;
+  const rx0 = Math.max(-ext, -cx), rx1 = Math.min(ext, W - cx), ry0 = Math.max(-ext, -cy), ry1 = Math.min(ext, H - cy), rw = rx1 - rx0, rh = ry1 - ry0; if (rw < 2 || rh < 2) return true;
+  const k = Math.max(.3, Math.min(ST.dpr, Math.sqrt(850000 / (rw * rh)))), w = Math.ceil(rw * k), h = Math.ceil(rh * k);
+  if (GLB.w !== w || GLB.h !== h) { GLB.c.width = w; GLB.c.height = h; GLB.w = w; GLB.h = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  let a = [0, 1, 0]; if (sat) { let T = t.B || 0; if (Math.abs(T) < .17) T = T < 0 ? -.17 : .17; const ps = .3; a = [-Math.sin(ps) * Math.cos(T), Math.cos(ps) * Math.cos(T), Math.sin(T)]; } else if (id === 'mars') a = norm([-.25, .95, .12]);
+  const e1 = norm(cross(a, [0, 0, 1])), e2 = cross(e1, a), L = canonLight(t);
+  gl.uniform2f(U.u_c, -rx0 * k, h - (-ry0) * k); gl.uniform1f(U.u_R, R * k); gl.uniform1f(U.u_phi, rollOf(t)); gl.uniform1f(U.u_time, (simDays() - ST.jd) * 24);
+  gl.uniform1f(U.u_rot, t.rot ? (simDays() / (t.rot / 24)) % 1 : 0); gl.uniform1f(U.u_ir, ST.ir ? 1 : 0); gl.uniform1f(U.u_body, BODYNUM[id]); gl.uniform1f(U.u_exp, clamp(ST.exp, .2, 2.5));
+  gl.uniform3f(U.u_L, L[0], L[1], L[2]); gl.uniform3f(U.u_a, a[0], a[1], a[2]); gl.uniform3f(U.u_e1, e1[0], e1[1], e1[2]); gl.uniform3f(U.u_e2, e2[0], e2[1], e2[2]);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  X.imageSmoothingEnabled = true; X.drawImage(GLB.c, rx0, ry0, rw, rh);
+  if (id === 'jupiter' && R > 8) { X.save(); X.rotate(rollOf(t)); for (const [nm, a2, P, p0] of JM) { const ang = p0 + TAU * simDays() / P, x = a2 * R * Math.sin(ang), y = a2 * R * Math.sin(ang) * .02, z = Math.cos(ang); if (z < 0 && Math.hypot(x, y) < R) continue; X.fillStyle = '#fff1d2'; X.beginPath(); X.arc(x, y, Math.max(1.4, R * .028), 0, TAU); X.fill(); if (R > 28) { X.font = '10px ui-monospace,monospace'; X.fillStyle = 'rgba(159,216,255,.8)'; X.fillText(nm, x + 6, y - 6); } } X.restore(); }
+  if (sat && R > 14) { const T = t.B || 0, tilt = Math.abs(T) < .17 ? (T < 0 ? -.17 : .17) : T, ang = 1.3 + TAU * simDays() / 15.945, x = 20.3 * R * Math.sin(ang), y = 20.3 * R * Math.cos(ang) * Math.sin(tilt), z = Math.cos(ang); if (!(z < 0 && Math.hypot(x, y) < R)) { X.save(); X.rotate(rollOf(t) - .3); X.fillStyle = '#ffd9a0'; X.beginPath(); X.arc(x, y, Math.max(1.5, R * .035), 0, TAU); X.fill(); if (R > 40) { X.font = '10px ui-monospace,monospace'; X.fillStyle = 'rgba(159,216,255,.8)'; X.fillText('Titan', x + 6, y - 6); } X.restore(); } }
+  return true;
+}
+initGL();
 /* ============ UI / LOOP ============ */
 const $ = id => document.getElementById(id);
 const fmtAng = d => d >= 1 ? d.toFixed(d >= 10 ? 1 : 2) + '°' : d * 60 >= 1 ? (d * 60).toFixed(1) + '′' : (d * 3600).toFixed(1) + '″';
@@ -538,7 +700,7 @@ function flyTo(ra, dec, z1, dur) {
 }
 function approachZoom(t) { return clamp(BASE_FOV / (t.fill * 1.45), 2, ZMAX); }
 function select(t, go) {
-  if (go !== false) ST.auto = false; ST.tgt = t; renderInfo(); $('list').style.display = 'none'; $('bList').classList.remove('on');
+  if (go !== false) ST.auto = false; ST.tgt = t; renderInfo(); if (t) $('locp').style.display = 'none'; $('list').style.display = 'none'; $('bList').classList.remove('on');
   if (t && go !== false) flyTo(t.ra, t.dec, approachZoom(t));
 }
 function renderInfo() {
@@ -664,7 +826,7 @@ function gps(done) {
   if (!navigator.geolocation) { done && done(false, 'Bu tarayıcıda/çerçevede konum servisi yok.'); return; }
   try { navigator.geolocation.getCurrentPosition(p => { setLoc(p.coords.latitude, p.coords.longitude, `GPS ${p.coords.latitude.toFixed(2)}°, ${p.coords.longitude.toFixed(2)}°`); done && done(true); }, er => done && done(false, er && er.code === 1 ? 'Konum izni verilmedi veya bu önizleme çerçevesi engelliyor.' : 'Konum alınamadı.'), { timeout: 9000, maximumAge: 600000 }); } catch (e) { done && done(false, 'Konum servisi engellendi.'); }
 }
-function getLoc() { if (OBS.src.startsWith('GPS') || OBS.src.startsWith('Manuel') ) return; gps((ok, why) => { if (!ok) { $('locp').style.display = 'block'; $('lSt').textContent = (why || '') + ' Şehir seçin veya koordinat girin.'; } }); }
+function getLoc() { if (OBS.src.startsWith('GPS') || OBS.src.startsWith('Manuel') ) return; gps((ok, why) => { if (!ok && !ST.tgt && !getLoc.shown) { getLoc.shown = true; $('locp').style.display = 'block'; $('lSt').textContent = (why || '') + ' Şehir seçin veya koordinat girin.'; } }); }
 (function () { const c = $('lCity'); c.innerHTML = '<option value="">Şehir seç…</option>' + CITIES.map((x, i) => `<option value="${i}">${x[0]}</option>`).join(''); $('bLoc').onclick = () => { const p = $('locp'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; $('lSt').textContent = 'Şu an: ' + OBS.src; };
   $('lCancel').onclick = () => $('locp').style.display = 'none';
   $('lGps').onclick = () => { $('lSt').textContent = 'Konum isteniyor…'; gps((ok, why) => { $('lSt').textContent = ok ? 'Konum alındı.' : why + ' Şehir seçin veya koordinat girin.'; if (ok) $('locp').style.display = 'none'; }); };
@@ -674,10 +836,11 @@ function boot() {
   getLoc();
   ST.t0 = Date.now(); updatePositions(); setInterval(() => { updatePositions(); if (ST.tgt) renderInfo(); }, 20000);
   const [ra, dec] = home(); ST.ra = ra; ST.dec = dec; buildList();
-  const jobs = [
+  const jobs = GLB.ok ? [] : [
     ['Jüpiter', () => ST.sphere.jupiter = new Sphere(384, jupiterTex(), { aurora: true, limb: .5 })], ['Satürn', () => ST.sphere.saturn = new Sphere(384, saturnTex(), { limb: .45 })], ['Mars', () => { const s = ST.sphere.mars = new Sphere(384, marsTex(), { limb: .25, amb: .02 }); s.setLight(canonLight(TBY.mars)); }],
-    ['Ay', () => TBY.moon._img = renderMoon(canonLight(TBY.moon), 768)], ...TARGETS.filter(t => t.kind === 'gal' || t.kind === 'quintet').map(t => [t.name, () => galaxyFor(t)]), ['Derin alan', () => deepSprites()]
+    ['Ay', () => TBY.moon._img = renderMoon(canonLight(TBY.moon), 768)]
   ];
+  jobs.push(...TARGETS.filter(t => t.kind === 'gal' || t.kind === 'quintet').map(t => [t.name, () => galaxyFor(t)]), ['Derin alan', () => deepSprites()]);
   let i = 0; (function next() { if (i >= jobs.length) { $('msg').textContent = ''; ST.ready = true; return; } $('msg').textContent = `Dokular hazırlanıyor… ${i + 1}/${jobs.length} · ${jobs[i][0]}`; const j = jobs[i++]; setTimeout(() => { try { j[1](); } catch (err) { console.error(err); } next(); }, 30); })();
   requestAnimationFrame(frame);
 }
