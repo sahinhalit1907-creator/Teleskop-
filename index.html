@@ -52,6 +52,7 @@ input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
 <button id="bShot">🖼 Foto/Video</button>
 <button id="bLoc">📍 Konum</button>
 <button id="bSens">🧭 Sensör</button>
+<button id="bHold">🔓 Kilitle</button>
 <button id="bAuto" class="on">🎯 Otomatik</button>
 <button id="bList">🔭 Hedefler</button>
 <button id="bInst">Hubble</button>
@@ -767,6 +768,7 @@ CV.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return; const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) { ST.anim = null; ST.zT = clamp(pz0 * d / pinch0, 1, ZMAX); } return; }
   const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; if (drag) drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (drag && drag.moved > 5 && ST.sensor && !ST.hold) { ST.manual = true; ST.hold = true; toast('Sensör kilitlendi: parmakla gezinin. 🔒 ile tekrar açın.', 2500); }
   if (drag && drag.moved > 5 && ST.sensor && ST.hold) { ST.anim = null; const k = ppr(); ST.f = norm(ST.f.map((v, i) => v + (-dx * ST.r[i] + dy * ST.u[i]) / k)); ST.u = norm(ST.u.map((v, i) => v - dot(ST.u, ST.f) * ST.f[i])); ST.r = norm(cross(ST.f, ST.u)); }
   else if (drag && drag.moved > 5 && !ST.sensor) { ST.anim = null; const k = ppr(); ST.ra += dx / k / Math.max(.05, Math.cos(ST.dec)); ST.dec = clamp(ST.dec + dy / k, -89.5 * D2R, 89.5 * D2R); }
 });
@@ -788,6 +790,7 @@ $('bShot').onclick = () => $('fileIn').click();
 $('fileIn').onchange = e => { const f = e.target.files && e.target.files[0]; if (!f) return; const url = URL.createObjectURL(f); if (ST.stream) { ST.stream.getTracks().forEach(t => t.stop()); ST.stream = null; } VID.srcObject = null; VID.style.display = 'none'; $('camImg').style.display = 'none';
   if (f.type.startsWith('video')) { VID.src = url; VID.loop = true; VID.muted = true; VID.style.display = 'block'; VID.play().catch(() => { }); } else { $('camImg').src = url; $('camImg').style.display = 'block'; }
   ST.cam = true; $('bCam').classList.add('on'); $('bCam').textContent = '📷 Kamera: Açık'; toast('Çekilen görüntü arka plana alındı; gökyüzü katmanı üstüne bindirildi.'); e.target.value = ''; };
+$('bHold').onclick = () => { if (!ST.sensor) { toast('Önce 🧭 Sensör modunu açın.'); return; } ST.manual = !ST.manual; if (!ST.manual && !ST.zhold) ST._sensInit = false; toast(ST.manual ? 'Sensör kilitli: parmakla gezinin.' : 'Sensör takibi devam ediyor.'); };
 $('bSens').onclick = () => enableSensor(!(sensorWanted || ST.sensor));
 function home() { const j = TBY.jupiter; return [j.ra, j.dec]; }
 function reset() { ST.tgt = null; ST.lockOn = null; renderInfo(); const [ra, dec] = home(); flyTo(ra, dec, 1, 1600); }
@@ -798,6 +801,7 @@ function telemetry(ts) {
   if (ts - lastTel < 120) return; lastTel = ts; const fov = fovDeg(), t = ST.tgt;
   $('tMag').textContent = ST.zoom.toFixed(ST.zoom < 10 ? 1 : 0) + '×'; $('tFl').textContent = Math.round(26 * ST.zoom).toLocaleString('tr-TR') + ' mm'; $('tFov').textContent = fmtAng(fov); $('tRa').textContent = fmtRA(ST.ra); $('tDec').textContent = fmtDec(ST.dec);
   const va = altAz(ST.f); $('tAlt').textContent = va.alt.toFixed(0) + '° / ' + va.az.toFixed(0) + '° ' + CARD(va.az); $('tLoc').textContent = OBS.src; $('tTgt').textContent = t ? t.name : '—'; $('tDist').textContent = t ? (t.dist || '—') : '—'; $('tMode').textContent = (ST.cam ? 'Canlı Kamera' : 'Simüle Gözlemevi') + ' · ' + (ST.ir ? 'JWST' : 'Hubble');
+  $('bHold').classList.toggle('on', !!ST.hold); $('bHold').textContent = ST.hold ? '🔒 Kilitli' : '🔓 Kilitle';
   $('zoom').value = Math.round(Math.log(ST.zoom) / Math.log(ZMAX) * 1000);
   if (ST.ready) { const m = ST.sensor && ST.hold ? 'Sensör duraklatıldı · parmakla gezinin · uzaklaşınca sensör devam eder' : ST.zoom < 3 ? 'Gökyüzünde gezinin; hedeflere dokunun veya Hedefler listesini açın.' : ST.zoom < 40 ? 'Teleskop merceğine geçiliyor…' : ''; $('msg').textContent = m; }
 }
@@ -809,8 +813,8 @@ function frame(ts) {
   else { const l = Math.log(ST.zoom), lt = Math.log(ST.zT); ST.zoom = Math.exp(l + (lt - l) * (1 - Math.exp(-dt * 8))); }
   ST.ra = (ST.ra + TAU) % TAU;
   const t = ST.tgt; if (t && !ST.anim && !ST.sensor && ST.zoom > 8 && !drag) { const dd = angDist(ST.ra, ST.dec, t.ra, t.dec); if (dd < fovDeg() * .35) { const k = 1 - Math.exp(-dt * 2.5); let dr = t.ra - ST.ra; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); ST.ra += dr * k; ST.dec += (t.dec - ST.dec) * k; } }
-  if (ST.sensor) { if (!ST.hold && ST.zoom > 20) { ST.hold = true; ST.anim = null; toast('Sensör duraklatıldı: parmakla gezinin. Uzaklaşınca (≈10×) sensör devam eder.', 3500); } else if (ST.hold && ST.zoom < 10) { ST.hold = false; ST._sensInit = false; } }
-  else ST.hold = false;
+  if (ST.sensor) { if (!ST.zhold && ST.zoom > 8) { ST.zhold = true; toast('Sensör duraklatıldı: parmakla gezinin. Uzaklaşınca (≈4×) devam eder.', 3500); } else if (ST.zhold && ST.zoom < 4) { ST.zhold = false; ST.manual = false; } const nh = ST.zhold || ST.manual; if (nh && !ST.hold) ST.anim = null; if (!nh && ST.hold) ST._sensInit = false; ST.hold = nh; }
+  else { ST.hold = false; ST.zhold = false; }
   if (ST.sensor && !ST.hold) { applySensor(); softLock(); autoAim(dt); }
   else if (ST.sensor && ST.hold) { const rd = raDec(ST.f); ST.ra = rd[0]; ST.dec = rd[1]; } else { setBasisEq(); ST._sensInit = false; }
   const e = smooth(6, 45, ST.zoom), W = ST.W, H = ST.H;
