@@ -34,7 +34,7 @@ input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
 #list .it{padding:7px 6px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;gap:6px}
 #list .it:hover{background:rgba(159,216,255,.12)}#list .it small{color:var(--dim)}
 #list input{width:100%;margin-bottom:6px}
-#toast{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;text-align:center;max-width:80vw}
+#toast{pointer-events:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;text-align:center;max-width:80vw}
 #msg{position:absolute;left:50%;bottom:max(150px,22vh);transform:translateX(-50%);color:var(--dim);font-size:11px;text-align:center;pointer-events:none;text-shadow:0 0 6px #000;max-width:90vw}
 @media(max-width:560px){#title{display:none}#tele{width:44vw;font-size:10px}#ctl{width:48vw}}
 </style>
@@ -767,7 +767,8 @@ CV.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return; const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) { ST.anim = null; ST.zT = clamp(pz0 * d / pinch0, 1, ZMAX); } return; }
   const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; if (drag) drag.moved += Math.abs(dx) + Math.abs(dy);
-  if (drag && drag.moved > 5 && !ST.sensor) { ST.anim = null; const k = ppr(); ST.ra += dx / k / Math.max(.05, Math.cos(ST.dec)); ST.dec = clamp(ST.dec + dy / k, -89.5 * D2R, 89.5 * D2R); }
+  if (drag && drag.moved > 5 && ST.sensor && ST.hold) { ST.anim = null; const k = ppr(); ST.f = norm(ST.f.map((v, i) => v + (-dx * ST.r[i] + dy * ST.u[i]) / k)); ST.u = norm(ST.u.map((v, i) => v - dot(ST.u, ST.f) * ST.f[i])); ST.r = norm(cross(ST.f, ST.u)); }
+  else if (drag && drag.moved > 5 && !ST.sensor) { ST.anim = null; const k = ppr(); ST.ra += dx / k / Math.max(.05, Math.cos(ST.dec)); ST.dec = clamp(ST.dec + dy / k, -89.5 * D2R, 89.5 * D2R); }
 });
 const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = 0; if (drag && drag.moved < 6 && e.type === 'pointerup') tap(e.clientX, e.clientY); if (!ptrs.size) drag = null; };
 CV.addEventListener('pointerup', up); CV.addEventListener('pointercancel', up);
@@ -798,7 +799,7 @@ function telemetry(ts) {
   $('tMag').textContent = ST.zoom.toFixed(ST.zoom < 10 ? 1 : 0) + '×'; $('tFl').textContent = Math.round(26 * ST.zoom).toLocaleString('tr-TR') + ' mm'; $('tFov').textContent = fmtAng(fov); $('tRa').textContent = fmtRA(ST.ra); $('tDec').textContent = fmtDec(ST.dec);
   const va = altAz(ST.f); $('tAlt').textContent = va.alt.toFixed(0) + '° / ' + va.az.toFixed(0) + '° ' + CARD(va.az); $('tLoc').textContent = OBS.src; $('tTgt').textContent = t ? t.name : '—'; $('tDist').textContent = t ? (t.dist || '—') : '—'; $('tMode').textContent = (ST.cam ? 'Canlı Kamera' : 'Simüle Gözlemevi') + ' · ' + (ST.ir ? 'JWST' : 'Hubble');
   $('zoom').value = Math.round(Math.log(ST.zoom) / Math.log(ZMAX) * 1000);
-  if (ST.ready) { const m = ST.zoom < 3 ? 'Gökyüzünde gezinin; hedeflere dokunun veya Hedefler listesini açın.' : ST.zoom < 40 ? 'Teleskop merceğine geçiliyor…' : ''; $('msg').textContent = m; }
+  if (ST.ready) { const m = ST.sensor && ST.hold ? 'Sensör duraklatıldı · parmakla gezinin · uzaklaşınca sensör devam eder' : ST.zoom < 3 ? 'Gökyüzünde gezinin; hedeflere dokunun veya Hedefler listesini açın.' : ST.zoom < 40 ? 'Teleskop merceğine geçiliyor…' : ''; $('msg').textContent = m; }
 }
 /* main loop */
 let last = performance.now();
@@ -808,7 +809,10 @@ function frame(ts) {
   else { const l = Math.log(ST.zoom), lt = Math.log(ST.zT); ST.zoom = Math.exp(l + (lt - l) * (1 - Math.exp(-dt * 8))); }
   ST.ra = (ST.ra + TAU) % TAU;
   const t = ST.tgt; if (t && !ST.anim && !ST.sensor && ST.zoom > 8 && !drag) { const dd = angDist(ST.ra, ST.dec, t.ra, t.dec); if (dd < fovDeg() * .35) { const k = 1 - Math.exp(-dt * 2.5); let dr = t.ra - ST.ra; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); ST.ra += dr * k; ST.dec += (t.dec - ST.dec) * k; } }
-  if (ST.sensor) { applySensor(); softLock(); autoAim(dt); } else { setBasisEq(); ST._sensInit = false; }
+  if (ST.sensor) { if (!ST.hold && ST.zoom > 20) { ST.hold = true; ST.anim = null; toast('Sensör duraklatıldı: parmakla gezinin. Uzaklaşınca (≈10×) sensör devam eder.', 3500); } else if (ST.hold && ST.zoom < 10) { ST.hold = false; ST._sensInit = false; } }
+  else ST.hold = false;
+  if (ST.sensor && !ST.hold) { applySensor(); softLock(); autoAim(dt); }
+  else if (ST.sensor && ST.hold) { const rd = raDec(ST.f); ST.ra = rd[0]; ST.dec = rd[1]; } else { setBasisEq(); ST._sensInit = false; }
   const e = smooth(6, 45, ST.zoom), W = ST.W, H = ST.H;
   if (ST.cam) { for (const el of [VID, $('camImg')]) { el.style.opacity = String(1 - e); el.style.transform = `scale(${1 + Math.min(1.5, (ST.zoom - 1) * .06)})`; } }
   X.setTransform(ST.dpr, 0, 0, ST.dpr, 0, 0); X.clearRect(0, 0, W, H);
