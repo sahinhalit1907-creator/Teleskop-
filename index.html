@@ -50,6 +50,7 @@ input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
 <div id="title">◉ TELESKOP &amp; DERİN UZAY</div>
 <button id="bCam">📷 Kamera</button>
 <button id="bShot">🖼 Foto/Video</button>
+<button id="bLoc">📍 Konum</button>
 <button id="bSens">🧭 Sensör</button>
 <button id="bAuto" class="on">🎯 Otomatik</button>
 <button id="bList">🔭 Hedefler</button>
@@ -78,6 +79,13 @@ input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
 <div class="row"><span>Zoom</span><input id="zoom" type="range" min="0" max="1000" value="0"></div>
 <div class="row"><span>Pozlama</span><input id="exp" type="range" min="20" max="250" value="100"></div>
 </div>
+<div id="locp" class="panel" style="display:none;left:50%;top:96px;transform:translateX(-50%);width:min(320px,92vw);z-index:5">
+<div class="h">Gözlem konumu</div>
+<button id="lGps" style="width:100%;margin-bottom:6px">📡 GPS ile bul</button>
+<select id="lCity" style="width:100%;margin-bottom:6px"></select>
+<input id="lXY" type="text" placeholder="veya enlem, boylam (örn. 41.01, 28.98)" style="width:100%;margin-bottom:6px">
+<div style="display:flex;gap:6px"><button id="lOk" style="flex:1">Uygula</button><button id="lCancel" style="flex:1">Kapat</button></div>
+<div id="lSt" style="color:var(--dim);margin-top:6px;font-size:10px"></div></div>
 <div id="msg"></div>
 <div id="toast"></div>
 <script>
@@ -561,7 +569,7 @@ async function startCam() {
 function stopCam() { if (ST.stream) ST.stream.getTracks().forEach(t => t.stop()); ST.stream = null; VID.srcObject = null; VID.removeAttribute('src'); VID.style.display = 'none'; $('camImg').style.display = 'none'; ST.cam = false; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera'; toast('Simüle edilmiş gözlemevi kamerası'); }
 let ORI = null, sensorWanted = false, sensorBound = false, gotAbs = false, wl = null;
 async function enableSensor(on) {
-  if (on) getLoc(false); sensorWanted = on; if (!on) { ST.sensor = false; $('bSens').classList.remove('on'); if (wl) { try { wl.release(); } catch (e) { } wl = null; } return; }
+  if (on) getLoc(); sensorWanted = on; if (!on) { ST.sensor = false; $('bSens').classList.remove('on'); if (wl) { try { wl.release(); } catch (e) { } wl = null; } return; }
   try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') { sensorWanted = false; toast('Hareket sensörü izni verilmedi; parmakla gezinebilirsiniz.'); return; } } } catch (e) { }
   if (!sensorBound) {
     sensorBound = true;
@@ -650,11 +658,20 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 /* boot: staged texture generation */
-function getLoc(quiet) {
-  if (!navigator.geolocation) return; try { navigator.geolocation.getCurrentPosition(p => { OBS.lat = p.coords.latitude * D2R; OBS.lon = p.coords.longitude; OBS.src = `GPS ${p.coords.latitude.toFixed(2)}°, ${p.coords.longitude.toFixed(2)}°`; toast('Konum alındı: gökyüzü bulunduğunuz yere göre hesaplanıyor.'); }, () => { if (!quiet) toast('Konum izni yok; İstanbul varsayıldı.'); }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 }); } catch (e) { }
+const CITIES = [['İstanbul', 41.01, 28.98], ['Ankara', 39.93, 32.86], ['İzmir', 38.42, 27.14], ['Bursa', 40.19, 29.06], ['Antalya', 36.9, 30.71], ['Adana', 37.0, 35.32], ['Konya', 37.87, 32.48], ['Trabzon', 41.0, 39.72], ['Erzurum', 39.9, 41.27], ['Diyarbakır', 37.91, 40.24], ['Gaziantep', 37.07, 37.38], ['Samsun', 41.29, 36.33], ['Eskişehir', 39.77, 30.52], ['Kayseri', 38.73, 35.48], ['Van', 38.49, 43.38]];
+function setLoc(lat, lon, src) { OBS.lat = lat * D2R; OBS.lon = lon; OBS.src = src; try { localStorage.setItem('obsLoc', JSON.stringify([lat, lon, src])); } catch (e) { } toast('Konum: ' + src + '. Gökyüzü buna göre hesaplanıyor.'); buildList($('q').value); renderInfo(); }
+function gps(done) {
+  if (!navigator.geolocation) { done && done(false, 'Bu tarayıcıda/çerçevede konum servisi yok.'); return; }
+  try { navigator.geolocation.getCurrentPosition(p => { setLoc(p.coords.latitude, p.coords.longitude, `GPS ${p.coords.latitude.toFixed(2)}°, ${p.coords.longitude.toFixed(2)}°`); done && done(true); }, er => done && done(false, er && er.code === 1 ? 'Konum izni verilmedi veya bu önizleme çerçevesi engelliyor.' : 'Konum alınamadı.'), { timeout: 9000, maximumAge: 600000 }); } catch (e) { done && done(false, 'Konum servisi engellendi.'); }
 }
+function getLoc() { if (OBS.src.startsWith('GPS') || OBS.src.startsWith('Manuel') ) return; gps((ok, why) => { if (!ok) { $('locp').style.display = 'block'; $('lSt').textContent = (why || '') + ' Şehir seçin veya koordinat girin.'; } }); }
+(function () { const c = $('lCity'); c.innerHTML = '<option value="">Şehir seç…</option>' + CITIES.map((x, i) => `<option value="${i}">${x[0]}</option>`).join(''); $('bLoc').onclick = () => { const p = $('locp'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; $('lSt').textContent = 'Şu an: ' + OBS.src; };
+  $('lCancel').onclick = () => $('locp').style.display = 'none';
+  $('lGps').onclick = () => { $('lSt').textContent = 'Konum isteniyor…'; gps((ok, why) => { $('lSt').textContent = ok ? 'Konum alındı.' : why + ' Şehir seçin veya koordinat girin.'; if (ok) $('locp').style.display = 'none'; }); };
+  $('lOk').onclick = () => { const v = $('lXY').value.trim(), ci = $('lCity').value; if (v) { const m = v.replace(/,/g, ' ').split(/\s+/).map(Number); if (m.length >= 2 && Math.abs(m[0]) <= 90 && Math.abs(m[1]) <= 180) { setLoc(m[0], m[1], `Manuel ${m[0].toFixed(2)}°, ${m[1].toFixed(2)}°`); $('locp').style.display = 'none'; return; } $('lSt').textContent = 'Koordinat biçimi hatalı.'; return; } if (ci !== '') { const x = CITIES[+ci]; setLoc(x[1], x[2], 'Manuel · ' + x[0]); $('locp').style.display = 'none'; } else $('lSt').textContent = 'Bir şehir seçin veya koordinat yazın.'; };
+  try { const sv = JSON.parse(localStorage.getItem('obsLoc')); if (sv) { OBS.lat = sv[0] * D2R; OBS.lon = sv[1]; OBS.src = sv[2].startsWith('GPS') ? sv[2] : sv[2]; } } catch (e) { } })();
 function boot() {
-  getLoc(true);
+  getLoc();
   ST.t0 = Date.now(); updatePositions(); setInterval(() => { updatePositions(); if (ST.tgt) renderInfo(); }, 20000);
   const [ra, dec] = home(); ST.ra = ra; ST.dec = dec; buildList();
   const jobs = [
