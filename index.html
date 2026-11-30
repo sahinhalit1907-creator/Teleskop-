@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Teleskop & Derin Uzay Simülatörü</title>
+<style>
+:root{--bg:#05070c;--ice:#9fd8ff;--amb:#ffb454;--dim:#5b7a93;--line:rgba(159,216,255,.22);--panel:rgba(6,10,18,.78)}
+body.night{--ice:#ff5a4a;--amb:#ff8a5a;--dim:#8a3a32;--line:rgba(255,90,74,.25);--panel:rgba(14,3,3,.8)}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bg);color:var(--ice);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;touch-action:none;user-select:none}
+#stage{position:fixed;inset:0}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#cv:active{cursor:grabbing}
+body.night #cv{filter:grayscale(1) sepia(1) hue-rotate(-50deg) saturate(5) brightness(.85)}
+.panel{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;backdrop-filter:blur(6px)}
+.h{font-size:10px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;margin-bottom:4px}
+#top{top:max(8px,env(safe-area-inset-top));left:8px;right:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:none;border:0;padding:0;backdrop-filter:none}
+#title{font-size:11px;letter-spacing:.2em;color:var(--ice);margin-right:auto;text-shadow:0 0 8px #000}
+button,select,input[type=text]{font:inherit;color:var(--ice);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 10px;cursor:pointer}
+button:hover{border-color:var(--ice)}button.on{background:rgba(159,216,255,.16);border-color:var(--ice)}
+body.night button.on{background:rgba(255,90,74,.18)}
+#tele{bottom:max(8px,env(safe-area-inset-bottom));left:8px;width:min(260px,46vw);font-size:11px}
+#tele .r{display:flex;justify-content:space-between;gap:8px}#tele b{color:var(--amb);font-weight:600}
+#info{right:8px;top:54px;width:min(250px,48vw);max-height:42vh;overflow:auto;font-size:11px;display:none}
+#info h3{color:var(--amb);font-size:13px;margin-bottom:2px}#info p{margin-top:4px;color:var(--ice)}
+#ctl{bottom:max(8px,env(safe-area-inset-bottom));right:8px;width:min(230px,46vw);display:flex;flex-direction:column;gap:6px}
+#ctl .row{display:flex;gap:6px;align-items:center}
+input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
+#zbtns{display:flex;gap:6px}#zbtns button{flex:1;font-size:16px;padding:4px}
+#list{position:absolute;left:8px;top:52px;width:min(250px,60vw);max-height:60vh;overflow:auto;display:none}
+#list .it{padding:7px 6px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;gap:6px}
+#list .it:hover{background:rgba(159,216,255,.12)}#list .it small{color:var(--dim)}
+#list input{width:100%;margin-bottom:6px}
+#toast{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;text-align:center;max-width:80vw}
+#msg{position:absolute;left:50%;bottom:max(150px,22vh);transform:translateX(-50%);color:var(--dim);font-size:11px;text-align:center;pointer-events:none;text-shadow:0 0 6px #000;max-width:90vw}
+@media(max-width:560px){#title{display:none}#tele{width:44vw;font-size:10px}#ctl{width:48vw}}
+</style>
+</head>
+<body>
+<div id="stage">
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="cv"></canvas>
+</div>
+<div id="top" class="panel">
+<div id="title">◉ TELESKOP &amp; DERİN UZAY</div>
+<button id="bCam">📷 Kamera</button>
+<button id="bSens">🧭 Sensör</button>
+<button id="bList">🔭 Hedefler</button>
+<button id="bInst">Hubble</button>
+<button id="bNight">🌙 Gece</button>
+<button id="bReset">⟲ Sıfırla</button>
+</div>
+<div id="list" class="panel"><input id="q" type="text" placeholder="Hedef ara…"><div id="items"></div></div>
+<div id="info" class="panel"></div>
+<div id="tele" class="panel">
+<div class="h">Telemetri</div>
+<div class="r"><span>Büyütme</span><b id="tMag">1×</b></div>
+<div class="r"><span>Odak uz.</span><b id="tFl">—</b></div>
+<div class="r"><span>FOV</span><b id="tFov">—</b></div>
+<div class="r"><span>RA</span><b id="tRa">—</b></div>
+<div class="r"><span>Dec</span><b id="tDec">—</b></div>
+<div class="r"><span>Hedef</span><b id="tTgt">—</b></div>
+<div class="r"><span>Mesafe</span><b id="tDist">—</b></div>
+<div class="r"><span>Mod</span><b id="tMode">—</b></div>
+</div>
+<div id="ctl" class="panel">
+<div class="h">Optik</div>
+<div id="zbtns"><button id="zOut">−</button><button id="zIn">+</button><button id="bGo">Yaklaş</button></div>
+<div class="row"><span>Zoom</span><input id="zoom" type="range" min="0" max="1000" value="0"></div>
+<div class="row"><span>Pozlama</span><input id="exp" type="range" min="20" max="250" value="100"></div>
+</div>
+<div id="msg"></div>
+<div id="toast"></div>
+<script>
+/* ============ UTIL ============ */
+const D2R = Math.PI / 180, TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hash(a, b, c, d) { let h = (a | 0) * 374761393 + (b | 0) * 668265263 + (c | 0) * 2147483647 + (d | 0) * 1274126177; h = Math.imul(h ^ h >>> 13, 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+const vec = (ra, dec) => [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+/* value noise (2D, periodic in x with period px) */
+const NP = new Uint8Array(512); { const r = mulberry(7), p = [...Array(256).keys()]; for (let i = 255; i > 0; i--) { const j = (r() * (i + 1)) | 0;[p[i], p[j]] = [p[j], p[i]]; } for (let i = 0; i < 512; i++) NP[i] = p[i & 255]; }
+const gv = (x, y) => NP[(NP[x & 255] + y) & 255] / 255;
+function vnoise(x, y, px) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const x0 = px ? ((xi % px) + px) % px : xi, x1 = px ? (x0 + 1) % px : xi + 1;
+  return lerp(lerp(gv(x0, yi), gv(x1, yi), u), lerp(gv(x0, yi + 1), gv(x1, yi + 1), u), v);
+}
+function fbm(x, y, oct, px) { let s = 0, a = .5, f = 1, n = 0; for (let i = 0; i < oct; i++) { s += a * vnoise(x * f, y * f, px ? px * f : 0); n += a; a *= .5; f *= 2; } return s / n; }
+function noise3(x, y, z) { const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), xf = x - xi, yf = y - yi, zf = z - zi; const f = t => t * t * (3 - 2 * t); const u = f(xf), v = f(yf), w = f(zf); const h = (i, j, k) => hash(xi + i, yi + j, zi + k, 3); return lerp(lerp(lerp(h(0, 0, 0), h(1, 0, 0), u), lerp(h(0, 1, 0), h(1, 1, 0), u), v), lerp(lerp(h(0, 0, 1), h(1, 0, 1), u), lerp(h(0, 1, 1), h(1, 1, 1), u), v), w); }
+
+/* ============ ASTRONOMY ============ */
+const jdNow = () => Date.now() / 86400000 + 2440587.5;
+const EL = { // Standish J2000 elements + rates / century
+  earth: [1.00000261, .00000562, .01671123, -.00004392, -.00001531, -.01294668, 100.46457166, 35999.37244981, 102.93768193, .32327364, 0, 0],
+  venus: [.72333566, .0000039, .00677672, -.00004107, 3.39467605, -.0007889, 181.9790995, 58517.81538729, 131.60246718, .00268329, 76.67984255, -.27769418],
+  mars: [1.52371034, .00001847, .0933941, .00007882, 1.84969142, -.00813131, -4.55343205, 19140.30268499, -23.94362959, .44441088, 49.55953891, -.29257343],
+  jupiter: [5.202887, -.00011607, .04838624, -.00013253, 1.30439695, -.00183714, 34.39644051, 3034.74612775, 14.72847983, .21252668, 100.47390909, .20469106],
+  saturn: [9.53667594, -.0012506, .05386179, -.00050991, 2.48599187, .00193609, 49.95424423, 1222.49362201, 92.59887831, -.41897216, 113.66242448, -.28867794]
+};
+function helio(name, T) {
+  const e = EL[name], a = e[0] + e[1] * T, ec = e[2] + e[3] * T, I = (e[4] + e[5] * T) * D2R, L = e[6] + e[7] * T, w = e[8] + e[9] * T, O = (e[10] + e[11] * T) * D2R;
+  const om = w * D2R - O; let M = ((L - w) % 360) * D2R; M = Math.atan2(Math.sin(M), Math.cos(M));
+  let E = M; for (let i = 0; i < 12; i++) E = M + ec * Math.sin(E);
+  const xp = a * (Math.cos(E) - ec), yp = a * Math.sqrt(1 - ec * ec) * Math.sin(E);
+  const co = Math.cos(om), so = Math.sin(om), cO = Math.cos(O), sO = Math.sin(O), cI = Math.cos(I), sI = Math.sin(I);
+  return [(co * cO - so * sO * cI) * xp + (-so * cO - co * sO * cI) * yp, (co * sO + so * cO * cI) * xp + (-so * sO + co * cO * cI) * yp, so * sI * xp + co * sI * yp];
+}
+const EPS = 23.43928 * D2R;
+const ecl2eq = v => [v[0], v[1] * Math.cos(EPS) - v[2] * Math.sin(EPS), v[1] * Math.sin(EPS) + v[2] * Math.cos(EPS)];
+function bodyGeo(name, jd) {
+  const T = (jd - 2451545) / 36525, E = helio('earth', T);
+  if (name === 'moon') {
+    const d = jd - 2451545, Lm = (218.316 + 13.176396 * d) * D2R, M = (134.963 + 13.064993 * d) * D2R, F = (93.272 + 13.22935 * d) * D2R;
+    const lon = Lm + 6.289 * D2R * Math.sin(M), lat = 5.128 * D2R * Math.sin(F), r = (385001 - 20905 * Math.cos(M)) / 149597870.7;
+    const v = ecl2eq([r * Math.cos(lat) * Math.cos(lon), r * Math.cos(lat) * Math.sin(lon), r * Math.sin(lat)]);
+    return { v, dist: r, km: r * 149597870.7 };
+  }
+  const P = helio(name, T), g = ecl2eq([P[0] - E[0], P[1] - E[1], P[2] - E[2]]), r = Math.hypot(g[0], g[1], g[2]);
+  return { v: g, dist: r };
+}
+function sunGeo(jd) { const T = (jd - 2451545) / 36525, E = helio('earth', T); return ecl2eq([-E[0], -E[1], -E[2]]); }
+function raDec(v) { return [(Math.atan2(v[1], v[0]) + TAU) % TAU, Math.asin(v[2] / Math.hypot(v[0], v[1], v[2]))]; }
+function lstDeg(jd, lonDeg) { return ((280.46061837 + 360.98564736629 * (jd - 2451545) + lonDeg) % 360 + 360) % 360; }
+/* horizontal (E,N,U) -> equatorial vector */
+function enu2eq(v, latRad, lstRad) {
+  const sp = Math.sin(latRad), cp = Math.cos(latRad);
+  const x = v[1] * -sp + v[2] * cp, y = v[0], z = v[1] * cp + v[2] * sp;
+  const c = Math.cos(lstRad), s = Math.sin(lstRad); return [x * c - y * s, x * s + y * c, z];
+}
+const OBS = { lat: 41.0 * D2R, lon: 29.0 };
+
+/* ============ TARGETS ============ */
+const BRIGHT = [ // name, RA h, Dec °, mag, colour idx (0 blue … 4 red)
+  ['Sirius', 6.752, -16.716, -1.46, 0], ['Canopus', 6.399, -52.696, -.74, 1], ['Arcturus', 14.261, 19.18, -.05, 3], ['Vega', 18.615, 38.784, .03, 0], ['Capella', 5.278, 45.998, .08, 2],
+  ['Rigel', 5.242, -8.202, .13, 0], ['Procyon', 7.655, 5.225, .34, 1], ['Betelgeuse', 5.919, 7.407, .5, 4], ['Altair', 19.846, 8.868, .77, 1], ['Aldebaran', 4.599, 16.509, .85, 3],
+  ['Antares', 16.49, -26.432, 1.06, 4], ['Spica', 13.42, -11.161, 1.04, 0], ['Pollux', 7.755, 28.026, 1.14, 3], ['Deneb', 20.69, 45.28, 1.25, 1], ['Regulus', 10.14, 11.967, 1.35, 0],
+  ['Polaris', 2.53, 89.264, 2.0, 1], ['Dubhe', 11.062, 61.751, 1.79, 3], ['Alioth', 12.9, 55.96, 1.76, 0], ['Mizar', 13.4, 54.925, 2.2, 0], ['Alkaid', 13.79, 49.31, 1.85, 0], ['Merak', 11.03, 56.38, 2.37, 0], ['Phecda', 11.9, 53.69, 2.4, 0], ['Megrez', 12.25, 57.03, 3.3, 1],
+  ['Bellatrix', 5.419, 6.35, 1.64, 0], ['Mintaka', 5.533, -.299, 2.2, 0], ['Alnilam', 5.604, -1.202, 1.7, 0], ['Alnitak', 5.679, -1.943, 1.77, 0], ['Saiph', 5.796, -9.67, 2.06, 0],
+  ['Schedar', .675, 56.537, 2.24, 3], ['Caph', .153, 59.15, 2.27, 1], ['Gamma Cas', .945, 60.717, 2.47, 0], ['Alpheratz', .14, 29.09, 2.06, 0], ['Mirach', 1.162, 35.62, 2.05, 4], ['Almach', 2.065, 42.33, 2.1, 3],
+  ['Fomalhaut', 22.96, -29.62, 1.16, 1], ['Castor', 7.577, 31.888, 1.58, 0], ['Hamal', 2.12, 23.46, 2.0, 3], ['Alphard', 9.46, -8.66, 1.98, 3], ['Denebola', 11.82, 14.57, 2.14, 1], ['Rasalhague', 17.58, 12.56, 2.08, 1], ['Eltanin', 17.94, 51.49, 2.23, 3], ['Albireo', 19.51, 27.96, 3.1, 3]
+];
+const LINES = [[16, 17], [17, 22], [22, 21], [21, 20], [20, 19], [18, 19], [17, 18], [23, 24], [24, 25], [25, 26], [26, 27], [27, 23], [28, 29], [29, 30], [31, 32], [32, 33]];
+/* ra/dec given in radians via fields; planets computed live */
+const TARGETS = [
+  { id: 'moon', name: 'Ay', sub: 'Dünya uydusu', kind: 'body', fill: .9, rot: 0, info: 'Dünya’nın tek doğal uydusu. Mare denen koyu bazalt ovaları ve milyarlarca yıllık çarpma kraterleri; faz, o anki gerçek Güneş–Ay açısından hesaplanır.' },
+  { id: 'mars', name: 'Mars', sub: 'Kızıl Gezegen', kind: 'body', fill: .35, rot: 24.62, info: 'Demir oksit tozuyla kaplı kızıl çöl dünyası. Kutup başlıkları, Syrtis Major gibi koyu bölgeler ve toz fırtınaları küçük teleskoplarla bile izlenir.' },
+  { id: 'jupiter', name: 'Jüpiter', sub: 'Gaz devi', kind: 'body', fill: .4, rot: 9.925, info: 'Güneş Sistemi’nin en büyük gezegeni. Bantlar, Büyük Kırmızı Leke ve kutuplardaki auroralar; Galile uyduları (Io, Europa, Ganymede, Callisto) anlık konumlarıyla gösterilir.' },
+  { id: 'saturn', name: 'Satürn', sub: 'Halkalı dev', kind: 'body', fill: .6, rot: 10.7, info: 'Buz ve kaya parçalarından oluşan görkemli halka sistemi; Cassini aralığı ve en büyük uydusu Titan görünür.' },
+  { id: 'm31', name: 'Andromeda (M31)', sub: 'Sarmal galaksi', kind: 'gal', ra: 10.6847 * D2R, dec: 41.2687 * D2R, fill: 1.0, gal: { arms: 2, pitch: .2, tilt: 77, pa: 35, warm: .75, dust: 1, hii: .2 }, dist: '2,5 milyon ışık yılı', info: 'Yerel Grup’un en büyük galaksisi; yaklaşık 1 trilyon yıldız. Koyu toz şeritleri ve uydu galaksileri M32 ile M110 yakınında görünür.' },
+  { id: 'm51', name: 'Girdap (M51)', sub: 'Etkileşen sarmal', kind: 'gal', ra: 202.4696 * D2R, dec: 47.1952 * D2R, fill: .5, gal: { arms: 2, pitch: .32, tilt: 20, pa: 70, warm: .5, dust: 1.3, hii: 1, comp: true }, dist: '23 milyon ışık yılı', info: 'Görkemli iki kollu sarmal galaksi ve etkileşim halindeki yoldaşı NGC 5195.' },
+  { id: 'arp273', name: 'Gül Galaksisi (Arp 273)', sub: 'Etkileşen çift', kind: 'gal', ra: 35.6 * D2R, dec: 39.36 * D2R, fill: .45, gal: { arms: 2, pitch: .38, tilt: 45, pa: 20, warm: .6, dust: 1, hii: 1.2, warp: 1 }, dist: '300 milyon ışık yılı', info: 'Kütleçekim etkileşimi sonucu gül biçimini almış galaksi çifti; mavi genç yıldız kuşakları dikkat çekici.' },
+  { id: 'n1566', name: 'NGC 1566', sub: 'Yıldız doğum bölgeleri', kind: 'gal', ra: 65.0017 * D2R, dec: -54.938 * D2R, fill: .45, gal: { arms: 2, pitch: .3, tilt: 25, pa: 120, warm: .85, dust: 1.6, hii: 2 }, dist: '40 milyon ışık yılı', info: 'Parlak altın çekirdek, toz şeritleri ve pembe H-II yıldız doğum bölgeleriyle dolu sarmal galaksi.' },
+  { id: 'n2276', name: 'NGC 2276', sub: 'Asimetrik sarmal', kind: 'gal', ra: 111.8 * D2R, dec: 85.75 * D2R, fill: .45, gal: { arms: 3, pitch: .42, tilt: 10, pa: 0, warm: .4, dust: 1.4, hii: 1.4, warp: .6 }, dist: '120 milyon ışık yılı', info: 'Komşusuyla etkileşerek kolları bir tarafa savrulmuş mavi-beyaz sarmal galaksi.' },
+  { id: 'quintet', name: 'Stephan Beşlisi', sub: 'Galaksi grubu', kind: 'quintet', ra: 339.0 * D2R, dec: 33.96 * D2R, fill: .5, dist: '290 milyon ışık yılı', info: 'Pegasus takımyıldızında beş galaksilik kompakt grup; çarpışma şok dalgaları ve gaz iplikleri JWST ile ayrıntılı görüntülendi.' },
+  { id: 'hudf', name: 'Derin Alan (Deep Field)', sub: 'Uzak galaksiler', kind: 'deep', ra: 53.16 * D2R, dec: -27.78 * D2R, fill: .3, dist: '≈ 13 milyar ışık yılı', info: 'Boş görünen bir gökyüzü yamasında binlerce galaksi: her bir benek bir galaksi, kimi evrenin ilk milyar yılından.' }
+];
+const TBY = {}; TARGETS.forEach(t => TBY[t.id] = t);
+/* ============ PROCEDURAL TEXTURES ============ */
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+function makeTex(W, H, fn) { const d = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) { const lat = (.5 - (y + .5) / H) * Math.PI; for (let x = 0; x < W; x++) { const c = fn(x / W, lat, y / H), i = (y * W + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; } } return { W, H, d }; }
+function jupiterTex() {
+  const belt = [140, 92, 62], zone = [232, 212, 182], belt2 = [175, 118, 80];
+  return makeTex(1024, 512, (u, lat, v) => {
+    const latw = lat + (fbm(u * 6, v * 24, 4, 6) - .5) * .13;
+    const band = .5 + .5 * Math.sin(latw * 12.5 + .9 * Math.sin(latw * 4.3) + .6);
+    let c = mixc(mixc(belt, belt2, fbm(u * 10, v * 40, 3, 10)), zone, smooth(.25, .75, band));
+    const det = fbm(u * 24 + band * 3, v * 110, 4, 24), det2 = fbm(u * 60, v * 30, 3, 60);
+    let k = .74 + .5 * det + (det2 - .5) * .25;
+    const al = Math.abs(lat); if (al > 1.05) c = mixc(c, [105, 118, 140], smooth(1.05, 1.35, al));
+    // GRS
+    let dx = (((u - .36 + 1.5) % 1) - .5) * TAU * Math.cos(lat) / .17, dy = (lat + .385) / .1, d = Math.hypot(dx, dy);
+    if (d < 1.6) { const sw = fbm(Math.atan2(dy, dx) * 2 + d * 4, d * 3, 3); c = mixc(c, [196, 86, 56], smooth(1.15, .6, d) * .95); if (d > .85 && d < 1.25) c = mixc(c, [238, 218, 190], .35 * (1 - Math.abs(d - 1.05) / .2)); k *= .9 + .2 * sw; }
+    // white ovals + barges
+    for (let o = 0; o < 3; o++) { const ox = (((u - (.1 + o * .27) + 1.5) % 1) - .5) * TAU * Math.cos(lat) / .05, oy = (lat + .58) / .03, od = Math.hypot(ox, oy); if (od < 1) c = mixc(c, [250, 245, 235], smooth(1, .4, od) * .9); }
+    for (let o = 0; o < 4; o++) { const ox = (((u - (.05 + o * .24) + 1.5) % 1) - .5) * TAU * Math.cos(lat) / .06, oy = (lat - .27) / .018, od = Math.hypot(ox, oy); if (od < 1) c = mixc(c, [110, 62, 44], smooth(1, .3, od) * .8); }
+    return [c[0] * k, c[1] * k, c[2] * k];
+  });
+}
+function marsTex() {
+  return makeTex(1024, 512, (u, lat, v) => {
+    const a = fbm(u * 8, v * 8, 5, 8), b = fbm(u * 4 + 3, v * 4, 4, 4), m = smooth(.5, .62, fbm(u * 5 + 9, v * 6 + (Math.sin(u * 12) * .3), 5, 5) * .8 + .2 * Math.cos(lat * 2));
+    let c = mixc([206, 120, 70], [168, 92, 56], a); c = mixc(c, [92, 58, 44], m * .85 * smooth(1.3, 1.0, Math.abs(lat)));
+    c = mixc(c, [225, 170, 120], smooth(.55, .8, b) * .3);
+    const cap = Math.abs(lat) - (1.33 + (fbm(u * 10, v * 5, 3, 10) - .5) * .12); if (cap > 0) c = mixc(c, [246, 246, 250], smooth(0, .05, cap));
+    const k = .85 + .3 * fbm(u * 40, v * 20, 3, 40); return [c[0] * k, c[1] * k, c[2] * k];
+  });
+}
+function saturnTex() {
+  return makeTex(1024, 512, (u, lat, v) => {
+    const latw = lat + (fbm(u * 5, v * 20, 3, 5) - .5) * .05, band = .5 + .5 * Math.sin(latw * 17 + 1.4 * Math.sin(latw * 5)) , d = fbm(u * 18, v * 100, 3, 18);
+    let c = mixc([196, 164, 112], [236, 214, 160], band); const al = Math.abs(lat); if (al > 1.15) c = mixc(c, [150, 150, 130], smooth(1.15, 1.45, al));
+    const k = .88 + .24 * d; return [c[0] * k, c[1] * k, c[2] * k];
+  });
+}
+/* moon: albedo + height, 1024x512 */
+function moonData() {
+  const W = 1024, H = 512, alb = new Float32Array(W * H), hgt = new Float32Array(W * H), r = mulberry(99);
+  const maria = [[-20, 33, 17, 12], [-17, 22, 10, 8], [-28, 11, 9, 9], [-52, 14, 22, 10], [-61, 10, 8, 6], [-32, 30, 8, 7], [-5, 24, 8, 7], [-62, -20, 10, 15], [-25, -22, 11, 10], [-42, -22, 16, 10], [-10, 9, 6, 5], [20, 7, 9, 5], [35, 8, 8, 6], [12, 31, 9, 6], [-31, -3, 12, 7], [-10, 33, 10, 6], [-36, 48, 14, 8], [-5, -28, 7, 6]];
+  for (let y = 0; y < H; y++) { const lat = 90 - (y + .5) / H * 180; for (let x = 0; x < W; x++) { const lon = (x + .5) / W * 360 - 180, u = x / W, v = y / H; let a = .62 + .16 * (fbm(u * 24, v * 12, 5, 24) - .5) * 2; let m = 0; for (const q of maria) { const dl = (lon - q[0] + q[3] * 0) / q[2], dd = (lat - q[1]) / (q[3] * 1.15); m = Math.max(m, 1 - Math.hypot(dl, dd) * (1 + .5 * (fbm(u * 30, v * 30, 3, 30) - .5))); } m = smooth(0, .22, m); a = lerp(a, .3 + .08 * fbm(u * 40, v * 20, 3, 40), m); alb[y * W + x] = a; hgt[y * W + x] = (fbm(u * 18, v * 9, 6, 18) - .5) * 4 - m * 1.5; } }
+  const crater = (cx, cy, rad, dep) => { const rx = Math.ceil(rad * 1.7 / Math.max(.25, Math.cos((.5 - cy / H) * Math.PI))), ry = Math.ceil(rad * 1.7), cl = Math.max(.25, Math.cos((.5 - cy / H) * Math.PI)); for (let yy = -ry; yy <= ry; yy++) { const py = Math.round(cy) + yy; if (py < 0 || py >= H) continue; for (let xx = -rx; xx <= rx; xx++) { const px = (Math.round(cx) + xx + W) % W, d = Math.hypot(xx * cl, yy) / rad; if (d > 1.7) continue; const i = py * W + px; let h; if (d < 1) h = -dep * (1 - d * d) * .9 + dep * .25 * Math.pow(d, 6); else h = dep * .3 * Math.exp(-(d - 1) * 5); hgt[i] += h; if (rad > 5 && d < 1.8 && dep > .8) alb[i] += .05 * Math.exp(-Math.pow(d - 1.2, 2) * 2) * (rad / 18) ; } } };
+  for (let i = 0; i < 3600; i++) { const rad = 1.5 + Math.pow(r(), 3.2) * 34, cy = r() * H, cx = r() * W; crater(cx, cy, rad, rad < 8 ? 1.2 + r() : 2 + r() * 3); }
+  for (let i = 0; i < 6; i++) crater(r() * W, H * (.3 + r() * .4), 36 + r() * 20, 6);
+  // Tycho + Copernicus rays
+  const tx = (-11 + 180) / 360 * W, ty = (90 + 43) / 180 * H; crater(tx, ty, 9, 4); crater((-20 + 180) / 360 * W, (90 - 9.7) / 180 * H, 8, 4);
+  for (let k = 0; k < 60; k++) { const an = r() * TAU, len = 25 + r() * 150; for (let s = 0; s < len; s += 1) { const px = Math.round(tx + Math.cos(an) * s), py = Math.round(ty + Math.sin(an) * s * .7); if (py < 0 || py >= H) continue; const i = py * W + ((px % W) + W) % W; alb[i] = Math.min(1, alb[i] + .018 * (1 - s / len)); } }
+  return { W, H, alb, hgt };
+}
+function renderMoon(L, S) {
+  const md = window.__moon || (window.__moon = moonData()), { W, H, alb, hgt } = md, cv = document.createElement('canvas'); cv.width = cv.height = S; const cx = cv.getContext('2d'), im = cx.createImageData(S, S), o = im.data;
+  for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+    const x = (px + .5) / S * 2 - 1, y = 1 - (py + .5) / S * 2, rr = Math.hypot(x, y); if (rr >= 1.004) continue; const z = Math.sqrt(Math.max(0, 1 - x * x - y * y)), lat = Math.asin(clamp(y, -1, 1)), lon = Math.atan2(x, z);
+    const tx = ((lon / TAU + .5) * W) | 0, ty = ((.5 - lat / Math.PI) * H) | 0, i = clamp(ty, 1, H - 2) * W + clamp(tx, 1, W - 2);
+    const gx = (hgt[i + 1] - hgt[i - 1]) * .5, gy = (hgt[i + W] - hgt[i - W]) * .5, cw = Math.max(.15, Math.sqrt(x * x + z * z)), K = .14;
+    const ex = z / cw, ez = -x / cw, nx = -x * y / cw, ny = cw, nz = -y * z / cw;
+    const Nx = x - K * gx * ex + K * gy * nx, Ny = y + K * gy * ny, Nz = z - K * gx * ez + K * gy * nz;
+    const nl = Math.hypot(Nx, Ny, Nz) || 1, sh = Math.max(0, (Nx * L[0] + Ny * L[1] + Nz * L[2]) / nl) , sh0 = Math.max(0, x * L[0] + y * L[1] + z * L[2]);
+    const g = clamp(alb[i], 0, 1) * (.03 + .97 * Math.pow(sh, .85)) * 255 * 1.25 * (sh0 > 0 ? 1 : .55), j = (py * S + px) * 4, a = clamp((1.004 - rr) * S * .5, 0, 1);
+    o[j] = Math.min(255, g * 1.02); o[j + 1] = Math.min(255, g * .98); o[j + 2] = Math.min(255, g * .93); o[j + 3] = a * 255;
+  }
+  cx.putImageData(im, 0, 0); return cv;
+}
+/* rotating sphere renderer (gas giants / Mars) */
+class Sphere {
+  constructor(S, tex, o) {
+    this.S = S; this.tex = tex; this.o = o || {}; this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = S; this.cx = this.cv.getContext('2d'); this.im = this.cx.createImageData(S, S);
+    const n = S * S; this.u = new Float32Array(n); this.row = new Int32Array(n); this.lum = new Float32Array(n); this.al = new Float32Array(n); this.aur = new Float32Array(n); this.hz = new Float32Array(n); this.zz = new Float32Array(n);
+    for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+      const p = py * S + px, x = (px + .5) / S * 2 - 1, y = 1 - (py + .5) / S * 2, rr = Math.hypot(x, y); this.al[p] = clamp((1.003 - rr) * S * .5, 0, 1); if (rr >= 1.003) continue;
+      const z = Math.sqrt(Math.max(0, 1 - x * x - y * y)), lat = Math.asin(clamp(y, -1, 1)); this.u[p] = Math.atan2(x, z) / TAU + .5; this.row[p] = clamp(((.5 - lat / Math.PI) * tex.H) | 0, 0, tex.H - 1) * tex.W; this.zz[p] = z;
+      const al = Math.abs(lat) / D2R; this.aur[p] = Math.exp(-Math.pow((al - 74) / 4.5, 2)) * smooth(.0, .5, 1 - z + .1) ; this.hz[p] = Math.pow(1 - z, 3.2);
+    }
+    this.setLight([0, 0, 1]);
+  }
+  setLight(L) { const S = this.S, am = this.o.amb == null ? .04 : this.o.amb; for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) { const p = py * S + px, x = (px + .5) / S * 2 - 1, y = 1 - (py + .5) / S * 2, z = this.zz[p], nl = Math.max(0, x * L[0] + y * L[1] + z * L[2]); this.lum[p] = (am + (1 - am) * Math.pow(nl, .6)) * (1 - (this.o.limb == null ? .5 : this.o.limb) * (1 - z)); } }
+  render(rot, lut, ir) {
+    const { S, tex, im } = this, o = im.data, d = tex.d, W = tex.W, n = S * S, up = this.o.aurora;
+    for (let p = 0; p < n; p++) {
+      const a = this.al[p], j = p * 4; if (a <= 0) { o[j + 3] = 0; continue; }
+      let uu = this.u[p] + rot; uu -= Math.floor(uu); const ti = (this.row[p] + ((uu * W) | 0)) * 4, l = this.lum[p];
+      let r = d[ti] * l, g = d[ti + 1] * l, b = d[ti + 2] * l;
+      if (lut) { const y = clamp((r * .3 + g * .59 + b * .11) * 1.1, 0, 255) | 0, k = y * 3; r = lut[k]; g = lut[k + 1]; b = lut[k + 2]; }
+      if (up) { const A = this.aur[p] * (ir ? 1 : .35); if (ir) { r += A * 40; g += A * 255 * .9; b += A * 120; } else { r += A * 120; g += A * 80; b += A * 255 * .8; } if (ir) { const h = this.hz[p]; g += h * 150; b += h * 90; r += h * 20; } }
+      o[j] = r; o[j + 1] = g; o[j + 2] = b; o[j + 3] = a * 255;
+    }
+    this.cx.putImageData(im, 0, 0); return this.cv;
+  }
+}
+function makeLUT() { const L = new Uint8ClampedArray(768), st = [[0, [8, 14, 40]], [.25, [40, 70, 150]], [.5, [70, 190, 215]], [.72, [230, 230, 240]], [.88, [255, 170, 230]], [1, [255, 245, 255]]]; for (let i = 0; i < 256; i++) { const t = i / 255; let k = 0; while (k < st.length - 2 && t > st[k + 1][0]) k++; const a = st[k], b = st[k + 1], f = clamp((t - a[0]) / (b[0] - a[0]), 0, 1), c = mixc(a[1], b[1], f); L[i * 3] = c[0]; L[i * 3 + 1] = c[1]; L[i * 3 + 2] = c[2]; } return L; }
+const LUT = makeLUT();
+/* ============ GALAXIES ============ */
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c; };
+function softSprite(rgb, n) { const c = mk(n), x = c.getContext('2d'), g = x.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2); g.addColorStop(0, `rgba(${rgb},1)`); g.addColorStop(.4, `rgba(${rgb},.35)`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(0, 0, n, n); return c; }
+let SPR = null;
+function sprites() { if (SPR) return SPR; SPR = { blobs: [], dust: softSprite('38,18,8', 48), pink: softSprite('255,110,170', 48), blue: softSprite('170,205,255', 48), gold: softSprite('255,205,140', 64) }; for (let i = 0; i < 8; i++) { const t = i / 7, c = mixc([255, 205, 140], [140, 185, 255], t); SPR.blobs.push(softSprite(c.map(Math.round).join(','), 48)); } return SPR; }
+function gauss(r) { return (r() + r() + r() + r() - 2) * .9; }
+function genGalaxy(p, S, seed, quick) {
+  const cv = mk(S), x = cv.getContext('2d'), r = mulberry(seed), sp = sprites(), cx = S / 2, R0 = S * .44, ct = Math.cos(p.tilt * D2R), pa = p.pa * D2R, cp = Math.cos(pa), sn = Math.sin(pa), q = quick ? .12 : 1;
+  const P = (xx, yy) => { const y1 = yy * ct; return [cx + R0 * (xx * cp - y1 * sn), cx + R0 * (xx * sn + y1 * cp)]; };
+  const samp = () => { let rr; do { rr = -.27 * Math.log(1 - r() * .985); } while (rr > 1); const k = (r() * p.arms) | 0, th0 = Math.log(Math.max(rr, .03) / .07) / p.pitch + k * TAU / p.arms; let th = r() < .74 ? th0 + gauss(r) * (.16 + .1 * rr) : r() * TAU; let X = rr * Math.cos(th), Y = rr * Math.sin(th); if (p.warp) { const w = Math.max(0, rr - .3); X += p.warp * 1.2 * w * w; Y -= p.warp * .8 * w * w; } return { X, Y, rr, th, arm: th === th0 }; };
+  const col = (rr, warm) => { const t = smooth(.08, .85, rr) * (1 - warm * .45); return mixc([255, 214, 150], [150, 190, 255], t); };
+  x.globalCompositeOperation = 'lighter';
+  // bulge
+  const bg = (rad, a, sq) => { x.save(); x.translate(cx, cx); x.rotate(pa); x.scale(1, sq); const g = x.createRadialGradient(0, 0, 0, 0, 0, rad); g.addColorStop(0, `rgba(255,228,175,${a})`); g.addColorStop(.25, `rgba(255,200,130,${a * .55})`); g.addColorStop(1, 'rgba(255,170,100,0)'); x.fillStyle = g; x.fillRect(-rad, -rad, rad * 2, rad * 2); x.restore(); };
+  bg(R0 * .5, .7, Math.max(.45, ct)); bg(R0 * .16, .95, Math.max(.6, ct));
+  // diffuse
+  for (let i = 0; i < 5200 * q + 300; i++) { const s = samp(), [px, py] = P(s.X, s.Y), sz = (.05 + r() * .09) * S * (1 - s.rr * .4), ci = clamp(Math.floor(smooth(.08, .85, s.rr) * (1 - p.warm * .45) * 7.99), 0, 7); x.globalAlpha = (s.arm ? .07 : .035) ; x.drawImage(sp.blobs[ci], px - sz / 2, py - sz / 2, sz, sz); }
+  // dust lanes
+  x.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 4800 * p.dust * q + 200; i++) { let rr, k = (r() * p.arms) | 0; rr = .06 + Math.pow(r(), .8) * .8; const th = Math.log(rr / .07) / p.pitch + k * TAU / p.arms - .2 + gauss(r) * .07; let X = rr * Math.cos(th), Y = rr * Math.sin(th); if (p.warp) { const w = Math.max(0, rr - .3); X += p.warp * 1.2 * w * w; Y -= p.warp * .8 * w * w; } const [px, py] = P(X, Y), sz = (.02 + r() * .04) * S; x.globalAlpha = .05 + .1 * (1 - rr) * r(); x.drawImage(sp.dust, px - sz / 2, py - sz / 2, sz, sz); }
+  // stars
+  x.globalCompositeOperation = 'lighter';
+  const ns = Math.min(70000, S * S / 14) * q + 600;
+  for (let i = 0; i < ns; i++) { const s = samp(), [px, py] = P(s.X, s.Y), c = col(s.rr, p.warm), b = .25 + r() * .75; x.globalAlpha = b * (s.arm ? .8 : .45); x.fillStyle = `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`; const z = r() < .06 ? 2 : 1; x.fillRect(px, py, z, z); }
+  // HII + blue clusters
+  for (let i = 0; i < 330 * p.hii * q + 20; i++) { const s = samp(); if (!s.arm || s.rr < .2) continue; const [px, py] = P(s.X, s.Y), z = (.006 + r() * .014) * S; x.globalAlpha = .55 + r() * .4; x.drawImage(r() < .55 ? sp.pink : sp.blue, px - z, py - z, z * 2, z * 2); }
+  x.globalAlpha = 1; bg(R0 * .08, .9, Math.max(.7, ct));
+  if (p.comp && !quick) { const [px, py] = P(.95, -.55), z = S * .09; x.save(); x.translate(px, py); x.rotate(.5); x.scale(1, .7); const g = x.createRadialGradient(0, 0, 0, 0, 0, z); g.addColorStop(0, 'rgba(255,225,170,.95)'); g.addColorStop(.3, 'rgba(255,190,120,.5)'); g.addColorStop(1, 'rgba(255,150,90,0)'); x.fillStyle = g; x.fillRect(-z, -z, 2 * z, 2 * z); x.restore(); }
+  x.globalCompositeOperation = 'source-over'; return cv;
+}
+const GAL = {};
+function galaxyFor(t) { if (GAL[t.id]) return GAL[t.id]; let c; if (t.kind === 'quintet') c = quintetImg(); else c = genGalaxy(t.gal, 1024, t.id.length * 977 + t.id.charCodeAt(1)); return GAL[t.id] = c; }
+function quintetImg() {
+  const S = 1024, cv = mk(S), x = cv.getContext('2d'), r = mulberry(31);
+  const parts = [[{ arms: 3, pitch: .3, tilt: 50, pa: 25, warm: .1, dust: 1.2, hii: 1.5 }, .27, .6, .6, 1], [{ arms: 2, pitch: .3, tilt: 55, pa: 100, warm: .6, dust: 1, hii: 1, warp: .5 }, .62, .24, .42, 2], [{ arms: 2, pitch: .35, tilt: 35, pa: 60, warm: .5, dust: 1, hii: 1, comp: false }, .67, .76, .38, 3], [{ arms: 2, pitch: .3, tilt: 70, pa: 140, warm: .7, dust: .6, hii: .4 }, .78, .56, .2, 4]];
+  x.globalCompositeOperation = 'lighter';
+  const hz = (px, py, rad, c) => { const g = x.createRadialGradient(px, py, 0, px, py, rad); g.addColorStop(0, `rgba(${c},.28)`); g.addColorStop(1, `rgba(${c},0)`); x.fillStyle = g; x.fillRect(px - rad, py - rad, rad * 2, rad * 2); };
+  hz(S * .6, S * .45, S * .3, '255,120,70'); hz(S * .45, S * .35, S * .22, '255,150,110');
+  for (const [p, fx, fy, sz, sd] of parts) { const g = genGalaxy(p, 700, 50 + sd, false), s = S * sz * 1.5; x.drawImage(g, fx * S - s / 2, fy * S - s / 2, s, s); }
+  const g2 = genGalaxy({ arms: 2, pitch: .3, tilt: 30, pa: 100, warm: .5, dust: .6, hii: .5 }, 400, 77, true); x.drawImage(g2, S * .56, S * .72, S * .2, S * .2);
+  x.globalCompositeOperation = 'source-over'; return cv;
+}
+/* deep-field galaxy sprites */
+let DFS = null;
+function deepSprites() {
+  if (DFS) return DFS; DFS = []; const r = mulberry(5);
+  for (let i = 0; i < 44; i++) {
+    const t = r(), c = mk(96), x = c.getContext('2d'); const type = t < .3 ? 'ell' : t < .6 ? 'spi' : t < .78 ? 'irr' : 'edge';
+    if (type === 'spi') { const g = genGalaxy({ arms: 2, pitch: .25 + r() * .2, tilt: r() * 70, pa: r() * 180, warm: r(), dust: .8, hii: .8 }, 96, 100 + i, true); x.drawImage(g, 0, 0); }
+    else if (type === 'irr') { x.globalCompositeOperation = 'lighter'; for (let k = 0; k < 9; k++) { const px = 48 + gauss(r) * 14, py = 48 + gauss(r) * 14, z = 6 + r() * 12, g = x.createRadialGradient(px, py, 0, px, py, z); g.addColorStop(0, 'rgba(170,205,255,.7)'); g.addColorStop(1, 'rgba(120,150,255,0)'); x.fillStyle = g; x.fillRect(px - z, py - z, z * 2, z * 2); } }
+    else { const col = type === 'ell' ? (r() < .55 ? '255,190,120' : '255,225,185') : '255,215,160', ry = type === 'edge' ? .16 : .45 + r() * .5; x.save(); x.translate(48, 48); x.rotate(r() * 3); x.scale(1, ry); const g = x.createRadialGradient(0, 0, 0, 0, 0, 46); g.addColorStop(0, `rgba(${col},1)`); g.addColorStop(.25, `rgba(${col},.45)`); g.addColorStop(1, `rgba(${col},0)`); x.fillStyle = g; x.fillRect(-48, -48, 96, 96); if (type === 'edge') { x.fillStyle = 'rgba(30,12,4,.5)'; x.fillRect(-40, -1.2, 80, 2.4); } x.restore(); }
+    DFS.push(c);
+  } return DFS;
+}
+/* ============ STATE / VIEW ============ */
+const CV = document.getElementById('cv'), X = CV.getContext('2d'), VID = document.getElementById('cam');
+const ST = { zoom: 1, zT: 1, ra: 0, dec: 0, tgt: null, anim: null, exp: 1, ir: false, night: false, cam: false, stream: null, sensor: false, W: 0, H: 0, dpr: 1, t: 0, f: [1, 0, 0], r: [0, 1, 0], u: [0, 0, 1], gpos: {}, pos: {}, moonL: null, sphere: {}, lastSph: 0, tiltHint: 0 };
+const BASE_FOV = 60, ZMAX = 400;
+const CL = [[16, 20], [20, 21], [21, 22], [22, 16], [22, 17], [17, 18], [18, 19], [7, 23], [23, 24], [24, 25], [25, 26], [7, 26], [5, 27], [27, 26], [5, 24], [29, 28], [28, 30], [31, 32], [32, 33]];
+const COLS = [[170, 200, 255], [235, 240, 255], [255, 244, 210], [255, 205, 150], [255, 160, 110]];
+const colStr = COLS.map(c => `rgb(${c})`);
+const GLOW = COLS.map(c => softSprite(c.join(','), 64));
+const NGP = vec(192.8595 * D2R, 27.1283 * D2R), GC = vec(266.405 * D2R, -28.936 * D2R);
+function resize() { const d = Math.min(2, window.devicePixelRatio || 1); ST.dpr = d; ST.W = innerWidth; ST.H = innerHeight; CV.width = ST.W * d; CV.height = ST.H * d; }
+addEventListener('resize', resize); resize();
+const minDim = () => Math.min(ST.W, ST.H);
+const fovDeg = () => BASE_FOV / ST.zoom;
+const ppr = () => (minDim() / 2) / Math.tan(fovDeg() * D2R / 2);
+function setBasisEq() { const ra = ST.ra, dec = ST.dec, f = vec(ra, dec), e = [-Math.sin(ra), Math.cos(ra), 0], n = [-Math.sin(dec) * Math.cos(ra), -Math.sin(dec) * Math.sin(ra), Math.cos(dec)]; ST.f = f; ST.u = n; ST.r = [-e[0], -e[1], -e[2]]; }
+function proj(v) { const d = dot(v, ST.f); if (d < 1e-5) return null; const k = ppr() / d; return [ST.W / 2 + k * dot(v, ST.r), ST.H / 2 - k * dot(v, ST.u), d]; }
+function updatePositions() {
+  const jd = jdNow(), sun = sunGeo(jd);
+  for (const t of TARGETS) {
+    if (t.kind === 'body') { const g = bodyGeo(t.id, jd); const rd = raDec(g.v); t.ra = rd[0]; t.dec = rd[1]; t.v = norm(g.v); t.distAU = g.dist; t.km = g.km; t.dist = t.id === 'moon' ? Math.round(g.km).toLocaleString('tr-TR') + ' km' : g.dist.toFixed(3) + ' AU'; }
+    else t.v = vec(t.ra, t.dec);
+    if (t.kind === 'body') { const sv = norm(sun), cosE = dot(t.v, sv), dm = t.id === 'moon' ? t.km / 149597870.7 : t.distAU, ds = Math.hypot(...sun); t.sunV = sv; t.ph = id2phase(t, ds, dm, cosE); }
+  }
+  const sat = TBY.saturn; if (sat.v) { const p = vec(40.589 * D2R, 83.537 * D2R); sat.B = Math.asin(clamp(dot(p, sat.v.map(q => -q)), -1, 1)); }
+  ST.moonL = null; ST.jd = jd;
+}
+function id2phase(t, ds, dm, cosE) { const sE = Math.sqrt(1 - cosE * cosE); const ph = Math.atan2(ds * sE, dm - ds * cosE); t.illum = (1 + Math.cos(ph)) / 2; return ph; }
+function lightFor(t) { // light vector in (screen right, up, toward viewer)
+  const sv = t.sunV; let lx = dot(sv, ST.r), ly = dot(sv, ST.u); const l = Math.hypot(lx, ly) || 1; lx /= l; ly /= l; const s = Math.sin(t.ph), c = Math.cos(t.ph); return [lx * s, ly * s, c];
+}
+function bodyRadiusPx(t) { return .35 * minDim() * t.fill / fovDeg(); }
+/* ---------- iterate hashed sky cells ---------- */
+function cells(c, fn, mult) {
+  const half = Math.min(90, fovDeg() * (Math.hypot(ST.W, ST.H) / minDim()) / 2 * (mult || 1.08)), dec0 = ST.dec / D2R, ra0 = ST.ra / D2R;
+  const j0 = Math.floor(Math.max(-90, dec0 - half) / c), j1 = Math.floor(Math.min(90, dec0 + half) / c);
+  for (let j = j0; j <= j1; j++) {
+    const dm = (j + .5) * c; if (Math.abs(dm) > 89.6) continue; const n = Math.max(1, Math.round(360 * Math.cos(dm * D2R) / c)), w = 360 / n, dmax = Math.min(89.5, Math.max(Math.abs(dec0 - half), Math.abs(dec0 + half), 0)), dl = half / Math.max(.02, Math.cos(dmax * D2R)); let i0, i1;
+    if (dl * 2 >= 360 || dl / w > n / 2) { i0 = 0; i1 = n - 1; } else { i0 = Math.floor((ra0 - dl) / w); i1 = Math.floor((ra0 + dl) / w); }
+    if (i1 - i0 + 1 > n) { i0 = 0; i1 = n - 1; }
+    for (let i = i0; i <= i1; i++) fn(j, ((i % n) + n) % n, n, w, c);
+  }
+}
+/* ---------- background ---------- */
+let MW = null, mwKey = '';
+function drawBackground(e) {
+  const W = ST.W, H = ST.H;
+  if (!ST.cam) { const g = X.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#02040a'); g.addColorStop(.7, '#050a16'); g.addColorStop(1, lerpHex(e)); X.fillStyle = g; X.fillRect(0, 0, W, H); }
+  else if (e > 0) { X.fillStyle = `rgba(3,5,10,${Math.min(1, e * 1.4)})`; X.fillRect(0, 0, W, H); }
+  const fade = smooth(14, 40, fovDeg()) * (1 - e); if (fade <= .01) return;
+  const mw = 160, mh = Math.max(40, Math.round(160 * H / W)), key = [ST.f.map(v => v.toFixed(3)), ST.zoom.toFixed(2), W, H].join();
+  if (!MW || MW.width !== mw || MW.height !== mh) { MW = mk(mw, mh); mwKey = ''; }
+  if (key !== mwKey) {
+    mwKey = key; const c = MW.getContext('2d'), im = c.createImageData(mw, mh), o = im.data, k = ppr();
+    for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) {
+      const xs = ((i + .5) / mw - .5) * W, ys = (.5 - (j + .5) / mh) * H, v = norm([ST.f[0] * k + ST.r[0] * xs + ST.u[0] * ys, ST.f[1] * k + ST.r[1] * xs + ST.u[1] * ys, ST.f[2] * k + ST.r[2] * xs + ST.u[2] * ys]);
+      const b = Math.asin(clamp(dot(NGP, v), -1, 1)), band = Math.exp(-Math.pow(b / .17, 2)), core = Math.exp((dot(GC, v) - 1) * 4);
+      const n = noise3(v[0] * 6 + 3, v[1] * 6, v[2] * 6) * .65 + noise3(v[0] * 17, v[1] * 17 + 5, v[2] * 17) * .35, rift = smooth(.45, .62, noise3(v[0] * 9 + 8, v[1] * 9, v[2] * 9 + 2)) * Math.exp(-Math.pow(b / .06, 2));
+      const I = clamp(band * (.2 + .9 * n) * (.55 + 1.2 * core) - rift * .35, 0, 1), p = (j * mw + i) * 4;
+      o[p] = 150 * I + 90 * core * I; o[p + 1] = 160 * I + 50 * core * I; o[p + 2] = 190 * I; o[p + 3] = 255 * I * .8;
+    }
+    c.putImageData(im, 0, 0);
+  }
+  X.save(); X.globalCompositeOperation = 'lighter'; X.globalAlpha = fade * .9 * Math.min(1.4, ST.exp); X.imageSmoothingEnabled = true; X.drawImage(MW, 0, 0, W, H); X.restore();
+}
+const lerpHex = e => { const t = 1 - e, c = [Math.round(14 * t + 3 * e), Math.round(26 * t + 5 * e), Math.round(44 * t + 10 * e)]; return `rgb(${c})`; };
+/* ---------- diffraction spikes ---------- */
+function spikes(x, y, len, a) {
+  if (len < 6 || a < .02) return; X.save(); X.translate(x, y); X.globalCompositeOperation = 'lighter'; X.lineWidth = 1;
+  const ang = ST.ir ? [[Math.PI / 2, 1], [Math.PI / 6, 1], [-Math.PI / 6, 1], [0, .35]] : [[0, 1], [Math.PI / 2, 1], [Math.PI / 4, .18], [-Math.PI / 4, .18]];
+  for (const [t, m] of ang) { const L = len * m, g = X.createLinearGradient(-Math.cos(t) * L, -Math.sin(t) * L, Math.cos(t) * L, Math.sin(t) * L); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, `rgba(255,255,255,${a * m})`); g.addColorStop(1, 'rgba(255,255,255,0)'); X.strokeStyle = g; X.beginPath(); X.moveTo(-Math.cos(t) * L, -Math.sin(t) * L); X.lineTo(Math.cos(t) * L, Math.sin(t) * L); X.stroke(); }
+  X.restore();
+}
+function drawStar(x, y, m, ci, lim, fade, withSpike) {
+  const A = clamp((lim - m) / 2.6, 0, 1) * fade; if (A <= .01) return; const br = Math.max(0, 2.2 - m), s = 1.05 + A * 1.5 + br * 1.1;
+  if (s < 2.3) { X.globalAlpha = Math.min(1, .45 + A * .7); X.fillStyle = colStr[ci]; X.fillRect(x - s / 2, y - s / 2, s, s); }
+  else { const g = s * 3.4; X.globalAlpha = Math.min(1, .35 + A); X.drawImage(GLOW[ci], x - g / 2, y - g / 2, g, g); X.globalAlpha = 1; X.fillStyle = '#fff'; X.fillRect(x - s / 3, y - s / 3, s * .66, s * .66); }
+  if (withSpike && m < 1.8 + Math.log10(ST.zoom) * .9) spikes(x, y, (30 + br * 55 * Math.min(1.5, ST.exp)) * (1 + Math.log10(ST.zoom) * .5), Math.min(.7, A * .5));
+}
+const LV = [{ c: 2, d: 1.3, m0: 2.8, m1: 5.8, lim: 70 }, { c: .5, d: 3.6, m0: 5.2, m1: 8, lim: 17 }, { c: .12, d: 20, m0: 7.8, m1: 10.8, lim: 4.2 }, { c: .03, d: 110, m0: 10.5, m1: 13.5, lim: 1.05 }];
+function drawStars() {
+  const maglim = 5.7 + 2.3 * Math.log10(ST.zoom) + 1.5 * Math.log2(ST.exp), W = ST.W, H = ST.H; X.save(); X.globalCompositeOperation = 'lighter'; let cnt = 0;
+  LV.forEach((L, li) => {
+    const fade = smooth(L.lim, L.lim * .6, fovDeg()); if (fade <= 0 || cnt > 22000) return;
+    cells(L.c, (j, i, n, w) => {
+      const dm = (j + .5) * L.c, lam = L.d * L.c * w * Math.cos(dm * D2R), k = Math.floor(lam) + (hash(li, j, i, 99) < lam - Math.floor(lam) ? 1 : 0);
+      for (let q = 0; q < k; q++) { const ra = (i + hash(li, j, i, q * 5 + 1)) * w * D2R, dec = (j + hash(li, j, i, q * 5 + 2)) * L.c * D2R, m = L.m0 + (L.m1 - L.m0) * Math.sqrt(hash(li, j, i, q * 5 + 3)); if (m > maglim + .3) continue; const p = proj(vec(ra, dec)); if (!p || p[0] < -20 || p[0] > W + 20 || p[1] < -20 || p[1] > H + 20) continue; cnt++; drawStar(p[0], p[1], m, (hash(li, j, i, q * 5 + 4) * 4.99) | 0, maglim, fade, false); }
+    });
+  });
+  X.restore();
+  // named bright stars
+  X.save(); X.globalCompositeOperation = 'lighter'; const labels = fovDeg() > 6 && fovDeg() < 90;
+  const pts = BRIGHT.map(b => { const v = vec(b[1] * 15 * D2R, b[2] * D2R), p = proj(v); if (p) drawStar(p[0], p[1], b[3], b[4], maglim + 2, 1, true); return p; });
+  X.restore();
+  if (fovDeg() > 5) { X.save(); X.strokeStyle = 'rgba(159,216,255,.16)'; X.lineWidth = 1; X.beginPath(); for (const [a, b] of CL) { const p = pts[a], q = pts[b]; if (p && q) { X.moveTo(p[0], p[1]); X.lineTo(q[0], q[1]); } } X.stroke(); X.restore(); }
+  if (labels) { X.save(); X.font = '10px ui-monospace,monospace'; X.fillStyle = 'rgba(159,216,255,.65)'; BRIGHT.forEach((b, i) => { const p = pts[i]; if (p && b[3] < 1.7 && p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H) X.fillText(b[0], p[0] + 8, p[1] - 6); }); X.restore(); }
+}
+/* ---------- deep sky field ---------- */
+function drawDeepField() {
+  const t = ST.tgt, kind = t ? t.kind : 'free', fov = fovDeg(); if (kind === 'body') return; const sp = deepSprites(), W = ST.W, H = ST.H, ppd = minDim() / fov;
+  const lv = kind === 'deep' ? [{ c: .012, l: 1.3, lim: .6, s: 1.5 }, { c: .04, l: 1.4, lim: 2.2, s: 1.4 }] : [{ c: .04, l: kind === 'free' ? .25 : .35, lim: 1.6, s: 1 }];
+  X.save(); X.globalCompositeOperation = 'lighter'; let cnt = 0;
+  lv.forEach((L, li) => {
+    const fade = smooth(L.lim, L.lim * .65, fov); if (fade <= 0) return;
+    cells(L.c, (j, i, n, w) => {
+      if (cnt > 5000) return; const dm = (j + .5) * L.c, lam = L.l * (w / L.c) * Math.cos(dm * D2R), k = Math.floor(lam) + (hash(li + 10, j, i, 9) < lam % 1 ? 1 : 0);
+      for (let q = 0; q < k; q++) {
+        const h1 = hash(li + 10, j, i, q * 7 + 1), h2 = hash(li + 10, j, i, q * 7 + 2), h3 = hash(li + 10, j, i, q * 7 + 3), h4 = hash(li + 10, j, i, q * 7 + 4);
+        const ra = (i + h1) * w * D2R, dec = (j + h2) * L.c * D2R, sz = L.c * (.1 + 1.25 * h3 * h3 * h3) * L.s * ppd; if (sz < 2.2) continue; const p = proj(vec(ra, dec)); if (!p || p[0] < -sz || p[0] > W + sz || p[1] < -sz || p[1] > H + sz) continue; cnt++;
+        X.save(); X.translate(p[0], p[1]); X.rotate(h4 * TAU); X.globalAlpha = clamp(.35 + .5 * h3 * 3, .2, .95) * fade * Math.min(1.6, ST.exp); const s = Math.min(sz * 1.6, 900); X.drawImage(sp[(h4 * 997 | 0) % sp.length], -s / 2, -s / 2, s, s); X.restore();
+      }
+    });
+  });
+  X.restore();
+}
+/* ============ TARGET RENDERING ============ */
+const PCI = { moon: 2, mars: 3, jupiter: 2, saturn: 2 }, PMAG = { moon: 7, mars: 3, jupiter: 8, saturn: 5 };
+const JM = [['Io', 5.9, 1.769, 0], ['Europa', 9.4, 3.551, 1.9], ['Ganymede', 15, 7.155, 3.7], ['Callisto', 26.3, 16.689, 5.2]];
+const RING = (() => { const a = [], N = 150; for (let i = 0; i < N; i++) { const r = 1.24 + (i + .5) / N * (2.27 - 1.24); let al = 0, c = '200,180,140'; if (r < 1.52) { al = .22; c = '110,95,80'; } else if (r < 1.95) { al = .88; c = '218,194,150'; } else if (r < 2.03) { al = .03; } else { al = .66; c = '196,176,140'; } if (r > 2.2 && r < 2.215) al *= .15; al *= .75 + .5 * vnoise(r * 70, .5); a.push([r, al, c]); } return { a, N, dr: (2.27 - 1.24) / N }; })();
+function canon(t) { const e = [-Math.sin(t.ra), Math.cos(t.ra), 0], n = [-Math.sin(t.dec) * Math.cos(t.ra), -Math.sin(t.dec) * Math.sin(t.ra), Math.cos(t.dec)]; return [[-e[0], -e[1], -e[2]], n]; }
+function canonLight(t) { const [r0, u0] = canon(t), sv = t.sunV; let lx = dot(sv, r0), ly = dot(sv, u0); const l = Math.hypot(lx, ly) || 1; lx /= l; ly /= l; return [lx * Math.sin(t.ph), ly * Math.sin(t.ph), Math.cos(t.ph)]; }
+function rollOf(t) { const u0 = canon(t)[1]; return Math.atan2(dot(u0, ST.r), dot(u0, ST.u)); }
+function simDays() { return ST.jd + (Date.now() - ST.t0) * 300 / 86400000; }
+function glowPoint(x, y, size, ci, a) { X.save(); X.globalCompositeOperation = 'lighter'; X.globalAlpha = a; X.drawImage(GLOW[ci], x - size / 2, y - size / 2, size, size); X.restore(); }
+function drawRings(R, tilt, back) {
+  const st = Math.sin(tilt), up = tilt > 0; X.save(); X.beginPath(); X.rect(-3 * R, (back === up) ? -3 * R : 0, 6 * R, 3 * R); X.clip();
+  for (const [r, al, c] of RING.a) { if (al < .02) continue; X.strokeStyle = `rgba(${c},${al})`; X.lineWidth = RING.dr * R + .7; X.beginPath(); X.ellipse(0, 0, r * R, Math.abs(r * R * st), 0, 0, TAU); X.stroke(); }
+  X.restore();
+}
+function drawBodyDisc(t, R) {
+  const id = t.id; X.save(); X.rotate(rollOf(t));
+  if (id === 'moon') { if (!t._img) { X.restore(); return false; } X.drawImage(t._img, -R, -R, R * 2, R * 2); X.restore(); return true; }
+  const sph = ST.sphere[id]; if (!sph) { X.restore(); return false; }
+  const rotPeriodDays = t.rot / 24, rot = (simDays() / rotPeriodDays) % 1, now = performance.now();
+  if (!sph._cv || now - sph._t > 60) { sph._cv = sph.render(rot, ST.ir ? LUT : null, ST.ir); sph._t = now; }
+  if (id === 'saturn') { const B = t.B || 0, tilt = (Math.abs(B) < .17 ? (B < 0 ? -.17 : .17) : B); X.rotate(-.3); drawRings(R, tilt, true); X.drawImage(sph._cv, -R, -R, R * 2, R * 2); drawRings(R, tilt, false); if (R > 14) { const a = 20.3, ang = 1.3 + TAU * simDays() / 15.945, x = a * R * Math.sin(ang), y = a * R * Math.cos(ang) * Math.sin(tilt), z = Math.cos(ang); if (!(z < 0 && Math.hypot(x, y) < R)) { X.fillStyle = '#ffd9a0'; X.beginPath(); X.arc(x, y, Math.max(1.5, R * .035), 0, TAU); X.fill(); if (R > 40) { X.font = '10px ui-monospace,monospace'; X.fillStyle = 'rgba(159,216,255,.8)'; X.fillText('Titan', x + 6, y - 6); } } } }
+  else { X.drawImage(sph._cv, -R, -R, R * 2, R * 2); if (id === 'jupiter' && R > 8) { for (const [nm, a, P, p0] of JM) { const ang = p0 + TAU * simDays() / P, x = a * R * Math.sin(ang), y = a * R * Math.sin(ang) * 0.02, z = Math.cos(ang); if (z < 0 && Math.hypot(x, y) < R) continue; if (Math.abs(x) > 3 * R * 1.5 + ST.W) continue; X.fillStyle = '#fff1d2'; X.beginPath(); X.arc(x, y, Math.max(1.4, R * .028), 0, TAU); X.fill(); if (R > 28) { X.font = '10px ui-monospace,monospace'; X.fillStyle = 'rgba(159,216,255,.8)'; X.fillText(nm, x + 6, y - 6); } } } }
+  X.restore(); return true;
+}
+function drawTargets() {
+  const W = ST.W, H = ST.H, fov = fovDeg();
+  for (const t of TARGETS) {
+    const p = proj(t.v); if (!p) continue; let R = bodyRadiusPx(t); if (t.kind === 'deep') R = 4; if (p[0] < -R * 2.5 - 40 || p[0] > W + R * 2.5 + 40 || p[1] < -R * 2.5 - 40 || p[1] > H + R * 2.5 + 40) continue;
+    const sel = ST.tgt === t; let drawn = false;
+    X.save(); X.translate(p[0], p[1]);
+    if (t.kind === 'body') {
+      if (R < 1.8) { const m = PMAG[t.id]; glowPoint(0, 0, 8 + m * 2.2, PCI[t.id], .95); if (t.id !== 'moon' && fov > 3) { X.setTransform(ST.dpr, 0, 0, ST.dpr, 0, 0); X.translate(0, 0); spikes(p[0], p[1], 26 + m * 4, .45); } drawn = false; }
+      else { if (R < 5) glowPoint(0, 0, R * 8, PCI[t.id], .5); drawn = drawBodyDisc(t, R); if (R * 2 > 16 && ST.exp > 1.05) { X.globalAlpha = Math.min(.5, (ST.exp - 1) * .5); X.globalCompositeOperation = 'lighter'; drawBodyDisc(t, R); } }
+    } else if (t.kind === 'gal' || t.kind === 'quintet') {
+      const D = 2 * R / .88, img = GAL[t.id], a = smooth(5, 26, D);
+      if (D < 90) glowPoint(0, 0, Math.max(7, D * 1.8), 2, (1 - smooth(10, 90, D)) * .55 * Math.min(1.5, ST.exp));
+      if (img && D > 4) { X.globalAlpha = Math.min(1, a * Math.min(1.4, ST.exp)); if (ST.ir && D > 50) X.filter = 'sepia(.35) saturate(1.5) hue-rotate(-12deg) contrast(1.05)'; X.drawImage(img, -D / 2, -D / 2, D, D); X.filter = 'none'; drawn = D > 20; }
+    }
+    X.restore();
+    // marker
+    const small = t.kind === 'deep' ? true : (R < 36);
+    if (small || sel) {
+      const rad = t.kind === 'deep' ? 16 : Math.max(16, R + 10), a = sel ? 1 : clamp((60 - R) / 60, 0, 1) * smooth(.15, 3, fov) * .8 + .15 * (1 - smooth(.15, 3, fov)); X.save(); X.translate(p[0], p[1]); X.strokeStyle = sel ? '#ffb454' : 'rgba(159,216,255,.7)'; X.fillStyle = X.strokeStyle; X.globalAlpha = a; X.lineWidth = 1;
+      const q = rad * .45; for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { X.beginPath(); X.moveTo(sx * rad, sy * (rad - q)); X.lineTo(sx * rad, sy * rad); X.lineTo(sx * (rad - q), sy * rad); X.stroke(); }
+      X.font = '11px ui-monospace,monospace'; X.fillText(t.name, rad + 6, -rad + 8); X.restore();
+    }
+    t._scr = [p[0], p[1], Math.max(24, R)];
+  }
+}
+function drawGuide() {
+  const t = ST.tgt; if (!ST.sensor || !t) return; const p = proj(t.v), W = ST.W, H = ST.H, m = 30; if (p && p[0] > m && p[0] < W - m && p[1] > m && p[1] < H - m) return;
+  const x = dot(t.v, ST.r), y = dot(t.v, ST.u), an = Math.atan2(-y, x), R = minDim() * .36, cx = W / 2 + Math.cos(an) * R, cy = H / 2 + Math.sin(an) * R, dd = angDist(ST.ra, ST.dec, t.ra, t.dec);
+  X.save(); X.translate(cx, cy); X.rotate(an); X.fillStyle = '#ffb454'; X.beginPath(); X.moveTo(16, 0); X.lineTo(-8, -10); X.lineTo(-8, 10); X.closePath(); X.fill(); X.rotate(-an); X.font = '11px ui-monospace,monospace'; X.textAlign = 'center'; X.fillText(t.name + ' · ' + dd.toFixed(0) + '°', 0, 26); X.restore();
+}
+/* ============ OVERLAYS ============ */
+const STEPS = [30, 10, 5, 2, 1, .5, .25, .1, .05, .02, .01, .005, .002, .001, .0005, .0002];
+function drawGrid(e) {
+  const fov = fovDeg(); let st = STEPS.find(s => s <= fov / 3.2) || STEPS[STEPS.length - 1]; const half = Math.min(80, fov * 1.1), dec0 = ST.dec / D2R, ra0 = ST.ra / D2R, cd = Math.max(.05, Math.cos(ST.dec));
+  X.save(); X.strokeStyle = `rgba(159,216,255,${.06 + .14 * e})`; X.lineWidth = 1; X.beginPath(); let n = 0;
+  for (let d = Math.ceil((dec0 - half) / st) * st; d <= dec0 + half && n < 16; d += st, n++) { if (Math.abs(d) >= 89.9) continue; let pen = false; const span = Math.min(180, half / cd), s = span / 30; for (let a = ra0 - span; a <= ra0 + span; a += s) { const p = proj(vec(a * D2R, d * D2R)); if (p) { pen ? X.lineTo(p[0], p[1]) : X.moveTo(p[0], p[1]); pen = true; } else pen = false; } }
+  n = 0; for (let a = Math.ceil((ra0 - Math.min(180, half / cd)) / st) * st; a <= ra0 + Math.min(180, half / cd) && n < 16; a += st, n++) { let pen = false; const lo = Math.max(-89.9, dec0 - half), hi = Math.min(89.9, dec0 + half), s = (hi - lo) / 30; for (let d = lo; d <= hi; d += s) { const p = proj(vec(a * D2R, d * D2R)); if (p) { pen ? X.lineTo(p[0], p[1]) : X.moveTo(p[0], p[1]); pen = true; } else pen = false; } }
+  X.stroke(); X.restore();
+}
+function drawEyepiece(e) {
+  const W = ST.W, H = ST.H, cx = W / 2, cy = H / 2, R = lerp(Math.hypot(W, H) * .62, minDim() * .47, e); if (e < .01) return;
+  X.save(); let g = X.createRadialGradient(cx, cy, R * .55, cx, cy, R); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.9, `rgba(0,0,0,${.22 * e})`); g.addColorStop(.985, `rgba(0,0,0,${.92 * e})`); g.addColorStop(1, `rgba(0,0,0,${e})`); X.fillStyle = g; X.fillRect(0, 0, W, H);
+  X.fillStyle = `rgba(0,0,0,${e})`; X.beginPath(); X.rect(0, 0, W, H); X.arc(cx, cy, R, 0, TAU, true); X.fill('evenodd');
+  if (e > .3) {
+    const a = smooth(.3, 1, e); X.globalAlpha = a; X.strokeStyle = 'rgba(159,216,255,.55)'; X.lineWidth = 1.2; X.beginPath(); X.arc(cx, cy, R, 0, TAU); X.stroke(); X.strokeStyle = 'rgba(159,216,255,.35)'; X.lineWidth = 1;
+    X.beginPath(); for (let d = 0; d < 360; d += 5) { const an = d * D2R, l = d % 15 === 0 ? 10 : 5; X.moveTo(cx + Math.cos(an) * (R - 3), cy + Math.sin(an) * (R - 3)); X.lineTo(cx + Math.cos(an) * (R - 3 - l), cy + Math.sin(an) * (R - 3 - l)); } X.stroke();
+    X.strokeStyle = 'rgba(255,180,84,.7)'; X.beginPath(); const gap = 12, L = R * .5; X.moveTo(cx - L, cy); X.lineTo(cx - gap, cy); X.moveTo(cx + gap, cy); X.lineTo(cx + L, cy); X.moveTo(cx, cy - L); X.lineTo(cx, cy - gap); X.moveTo(cx, cy + gap); X.lineTo(cx, cy + L); X.stroke();
+    X.strokeStyle = 'rgba(159,216,255,.3)'; for (const k of [.25, .5, .75]) { X.beginPath(); X.arc(cx, cy, R * k, 0, TAU); X.stroke(); }
+    // scale bar
+    const px = ppr() * D2R / 1; const arc = [60, 30, 10, 5, 2, 1, .5, .2, .1, .05, .02, .01, .005, .002, .001, .0005]; let sd = arc.find(s => s / 60 * px < R * .45) || arc[arc.length - 1]; // arcmin
+    const len = sd / 60 * px, ly = cy + R - 26; X.strokeStyle = 'rgba(255,180,84,.85)'; X.fillStyle = 'rgba(255,180,84,.9)'; X.beginPath(); X.moveTo(cx - len / 2, ly); X.lineTo(cx + len / 2, ly); X.moveTo(cx - len / 2, ly - 4); X.lineTo(cx - len / 2, ly + 4); X.moveTo(cx + len / 2, ly - 4); X.lineTo(cx + len / 2, ly + 4); X.stroke(); X.font = '10px ui-monospace,monospace'; X.textAlign = 'center'; X.fillText(sd >= 1 ? sd + '′' : (sd * 60).toFixed(sd * 60 < 1 ? 1 : 0) + '″', cx, ly - 8);
+    // compass
+    const nx = ST.u, ex = ST.r, ax = cx + R * .78, ay = cy - R * .62; X.strokeStyle = 'rgba(159,216,255,.8)'; X.fillStyle = 'rgba(159,216,255,.9)'; X.textAlign = 'center'; X.beginPath(); X.moveTo(ax, ay); X.lineTo(ax + 0, ay - 22); X.moveTo(ax, ay); X.lineTo(ax - 22, ay); X.stroke(); X.fillText('N', ax, ay - 27); X.fillText('E', ax - 29, ay + 3);
+  }
+  X.restore();
+}
+/* ============ UI / LOOP ============ */
+const $ = id => document.getElementById(id);
+const fmtAng = d => d >= 1 ? d.toFixed(d >= 10 ? 1 : 2) + '°' : d * 60 >= 1 ? (d * 60).toFixed(1) + '′' : (d * 3600).toFixed(1) + '″';
+const fmtRA = r => { const h = r / TAU * 24, m = (h % 1) * 60; return `${Math.floor(h)}h ${String(Math.floor(m)).padStart(2, '0')}m ${((m % 1) * 60).toFixed(0).padStart(2, '0')}s`; };
+const fmtDec = r => { const d = r / D2R, a = Math.abs(d), m = (a % 1) * 60; return `${d < 0 ? '−' : '+'}${Math.floor(a)}° ${String(Math.floor(m)).padStart(2, '0')}′ ${((m % 1) * 60).toFixed(0).padStart(2, '0')}″`; };
+function toast(txt, ms) { const t = $('toast'); t.textContent = txt; t.style.display = 'block'; clearTimeout(toast.k); toast.k = setTimeout(() => t.style.display = 'none', ms || 3200); }
+const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+function angDist(ra1, d1, ra2, d2) { return Math.acos(clamp(dot(vec(ra1, d1), vec(ra2, d2)), -1, 1)) / D2R; }
+function flyTo(ra, dec, z1, dur) {
+  if (ST.sensor) { ra = ST.ra; dec = ST.dec; } const dist = angDist(ST.ra, ST.dec, ra, dec); let dr = ra - ST.ra; dr = Math.atan2(Math.sin(dr), Math.cos(dr));
+  ST.anim = { t0: performance.now(), dur: dur || (1.3 + dist / 70) * 1000, ra0: ST.ra, dec0: ST.dec, dra: dr, ddec: dec - ST.dec, l0: Math.log(ST.zoom), l1: Math.log(clamp(z1, 1, ZMAX)), dip: clamp(dist / 35, 0, 1) * .7 * Math.log(Math.max(ST.zoom, z1, 3) / 2) };
+}
+function approachZoom(t) { return clamp(BASE_FOV / (t.fill * 1.45), 2, ZMAX); }
+function select(t, go) {
+  ST.tgt = t; renderInfo(); $('list').style.display = 'none'; $('bList').classList.remove('on');
+  if (t && go !== false) flyTo(t.ra, t.dec, approachZoom(t));
+}
+function renderInfo() {
+  const t = ST.tgt, el = $('info'); if (!t) { el.style.display = 'none'; return; } let ex = '';
+  if (t.kind === 'body') { ex = `<p>Mesafe: <b style="color:var(--amb)">${t.dist}</b></p>`; if (t.id === 'moon' || t.id === 'mars' || t.id === 'jupiter' || t.id === 'saturn') ex += `<p>Aydınlanma: <b style="color:var(--amb)">${(t.illum * 100).toFixed(0)}%</b></p>`; if (t.id === 'saturn') ex += '<p>Halka eğimi görsel olarak en az 10° gösterilir.</p>'; }
+  else ex = `<p>Mesafe: <b style="color:var(--amb)">${t.dist || '—'}</b></p>`;
+  el.innerHTML = `<h3>${t.name}</h3><div class="h">${t.sub}</div><p>${t.info}</p>${ex}<p style="color:var(--dim);font-size:10px">Nesne boyutları görsel amaçla büyütülmüştür; konumlar o anki gerçek efemerisle hesaplanır.</p>`; el.style.display = 'block';
+}
+function buildList(filter) {
+  const box = $('items'); box.innerHTML = ''; const f = (filter || '').toLowerCase();
+  TARGETS.filter(t => !f || (t.name + t.sub).toLowerCase().includes(f)).forEach(t => { const d = document.createElement('div'); d.className = 'it'; d.innerHTML = `<span>${t.name}</span><small>${t.sub}</small>`; d.onclick = () => select(t, true); box.appendChild(d); });
+}
+function setZoomT(z) { ST.zT = clamp(z, 1, ZMAX); ST.anim = null; }
+/* camera */
+async function startCam() {
+  enableSensor(true);
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('yok');
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    ST.stream = s; VID.srcObject = s; await VID.play().catch(() => { }); VID.style.display = 'block'; ST.cam = true; $('bCam').classList.add('on'); $('bCam').textContent = '📷 Kamera: Açık'; toast('Canlı kamera bağlandı. Telefonu çevirdikçe gökyüzü otomatik döner.');
+  } catch (err) { ST.cam = false; VID.style.display = 'none'; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera'; toast('Kamera kullanılamıyor → Simüle edilmiş gözlemevi kamerası aktif.', 4200); }
+}
+function stopCam() { if (ST.stream) ST.stream.getTracks().forEach(t => t.stop()); ST.stream = null; VID.srcObject = null; VID.style.display = 'none'; ST.cam = false; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera'; toast('Simüle edilmiş gözlemevi kamerası'); }
+let ORI = null, sensorWanted = false, sensorBound = false, gotAbs = false, wl = null;
+async function enableSensor(on) {
+  sensorWanted = on; if (!on) { ST.sensor = false; $('bSens').classList.remove('on'); if (wl) { try { wl.release(); } catch (e) { } wl = null; } return; }
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') { sensorWanted = false; toast('Hareket sensörü izni verilmedi; parmakla gezinebilirsiniz.'); return; } } } catch (e) { }
+  if (!sensorBound) {
+    sensorBound = true;
+    const h = (abs) => ev => { if (ev.alpha == null && ev.webkitCompassHeading == null) return; if (abs) gotAbs = true; else if (gotAbs) return; if (ev.beta == null) return; ORI = { alpha: ev.webkitCompassHeading != null ? 360 - ev.webkitCompassHeading : ev.alpha, beta: ev.beta, gamma: ev.gamma || 0 }; };
+    addEventListener('deviceorientationabsolute', h(true)); addEventListener('deviceorientation', h(false));
+  }
+  try { if (navigator.wakeLock) wl = await navigator.wakeLock.request('screen'); } catch (e) { }
+  setTimeout(() => { if (sensorWanted) { if (ORI) { ST.sensor = true; $('bSens').classList.add('on'); toast('Sensör modu açık: cihazı gökyüzüne doğrultun, ekrana dokunmanıza gerek yok.'); } else { sensorWanted = false; $('bSens').classList.remove('on'); toast('Bu cihazda/tarayıcıda hareket sensörü verisi gelmiyor. Parmakla veya fareyle gezinin.', 4500); } } }, 1200);
+}
+const rotDev = (v, a, b, g) => { let [x, y, z] = v; [x, z] = [x * Math.cos(g) + z * Math.sin(g), -x * Math.sin(g) + z * Math.cos(g)]; [y, z] = [y * Math.cos(b) - z * Math.sin(b), y * Math.sin(b) + z * Math.cos(b)]; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z]; };
+function applySensor() {
+  if (!ORI) return; const a = ORI.alpha * D2R, b = ORI.beta * D2R, g = ORI.gamma * D2R, ang = ((screen.orientation && screen.orientation.angle) || window.orientation || 0 + 360) % 360;
+  const upDev = ang === 90 ? [1, 0, 0] : ang === 180 || ang === -180 ? [0, -1, 0] : ang === 270 || ang === -90 ? [-1, 0, 0] : [0, 1, 0];
+  const d = rotDev([0, 0, -1], a, b, g), up = rotDev(upDev, a, b, g), lst = lstDeg(jdNow(), OBS.lon) * D2R, f = enu2eq(d, OBS.lat, lst), u = enu2eq(up, OBS.lat, lst), k = Math.max(.025, .22 / (1 + ST.zoom / 15));
+  if (!ST._sensInit) { ST.f = f; ST.u = u; ST._sensInit = true; }
+  ST.f = norm(ST.f.map((v, i) => v + (f[i] - v) * k)); ST.u = norm(ST.u.map((v, i) => v + (u[i] - v) * k)); ST.u = norm(ST.u.map((v, i) => v - dot(ST.u, ST.f) * ST.f[i])); ST.r = norm(cross(ST.f, ST.u)); const rd = raDec(ST.f); ST.ra = rd[0]; ST.dec = rd[1];
+}
+/* input */
+const ptrs = new Map(); let drag = null, pinch0 = 0, pz0 = 1;
+CV.addEventListener('pointerdown', e => { CV.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, moved: 0 }; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); pz0 = ST.zT; } });
+CV.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return; const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) { ST.anim = null; ST.zT = clamp(pz0 * d / pinch0, 1, ZMAX); } return; }
+  const dx = e.clientX - prev[0], dy = e.clientY - prev[1]; if (drag) drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (drag && drag.moved > 5 && !ST.sensor) { ST.anim = null; const k = ppr(); ST.ra += dx / k / Math.max(.05, Math.cos(ST.dec)); ST.dec = clamp(ST.dec + dy / k, -89.5 * D2R, 89.5 * D2R); }
+});
+const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = 0; if (drag && drag.moved < 6 && e.type === 'pointerup') tap(e.clientX, e.clientY); if (!ptrs.size) drag = null; };
+CV.addEventListener('pointerup', up); CV.addEventListener('pointercancel', up);
+CV.addEventListener('wheel', e => { e.preventDefault(); ST.anim = null; ST.zT = clamp(ST.zT * Math.exp(-e.deltaY * .0016), 1, ZMAX); }, { passive: false });
+function tap(x, y) { let best = null, bd = 1e9; for (const t of TARGETS) { if (!t._scr) continue; const d = Math.hypot(t._scr[0] - x, t._scr[1] - y); if (d < Math.max(30, t._scr[2]) && d < bd) { bd = d; best = t; } } if (best) select(best, true); }
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (e.key === '+' || e.key === '=') setZoomT(ST.zT * 1.4); else if (e.key === '-') setZoomT(ST.zT / 1.4); else if (e.key === 'n' || e.key === 'N') $('bNight').click(); else if (e.key === 'Escape') reset(); });
+$('zIn').onclick = () => setZoomT(ST.zT * 1.5); $('zOut').onclick = () => setZoomT(ST.zT / 1.5);
+$('zoom').oninput = e => setZoomT(Math.pow(ZMAX, e.target.value / 1000));
+$('exp').oninput = e => ST.exp = e.target.value / 100;
+$('bGo').onclick = () => { if (ST.tgt) flyTo(ST.tgt.ra, ST.tgt.dec, approachZoom(ST.tgt)); else toast('Önce bir hedef seçin.'); };
+$('bList').onclick = () => { const l = $('list'), on = l.style.display !== 'block'; l.style.display = on ? 'block' : 'none'; $('bList').classList.toggle('on', on); if (on) { $('q').value = ''; buildList(); } };
+$('q').oninput = e => buildList(e.target.value);
+$('bNight').onclick = () => { ST.night = !ST.night; document.body.classList.toggle('night', ST.night); VID.style.filter = ST.night ? 'grayscale(1) sepia(1) hue-rotate(-50deg) saturate(5) brightness(.8)' : 'none'; $('bNight').classList.toggle('on', ST.night); };
+$('bInst').onclick = () => { ST.ir = !ST.ir; $('bInst').textContent = ST.ir ? 'JWST' : 'Hubble'; $('bInst').classList.toggle('on', ST.ir); toast(ST.ir ? 'JWST: yakın-kızılötesi, 6 kollu kırınım ışınları' : 'Hubble: görünür ışık, 4 kollu kırınım ışınları'); };
+$('bCam').onclick = () => ST.cam ? stopCam() : startCam();
+$('bSens').onclick = () => enableSensor(!(sensorWanted || ST.sensor));
+function home() { const j = TBY.jupiter; return [j.ra, j.dec]; }
+function reset() { ST.tgt = null; renderInfo(); const [ra, dec] = home(); flyTo(ra, dec, 1, 1600); }
+$('bReset').onclick = reset;
+/* telemetry */
+let lastTel = 0;
+function telemetry(ts) {
+  if (ts - lastTel < 120) return; lastTel = ts; const fov = fovDeg(), t = ST.tgt;
+  $('tMag').textContent = ST.zoom.toFixed(ST.zoom < 10 ? 1 : 0) + '×'; $('tFl').textContent = Math.round(26 * ST.zoom).toLocaleString('tr-TR') + ' mm'; $('tFov').textContent = fmtAng(fov); $('tRa').textContent = fmtRA(ST.ra); $('tDec').textContent = fmtDec(ST.dec);
+  $('tTgt').textContent = t ? t.name : '—'; $('tDist').textContent = t ? (t.dist || '—') : '—'; $('tMode').textContent = (ST.cam ? 'Canlı Kamera' : 'Simüle Gözlemevi') + ' · ' + (ST.ir ? 'JWST' : 'Hubble');
+  $('zoom').value = Math.round(Math.log(ST.zoom) / Math.log(ZMAX) * 1000);
+  if (ST.ready) { const m = ST.zoom < 3 ? 'Gökyüzünde gezinin; hedeflere dokunun veya Hedefler listesini açın.' : ST.zoom < 40 ? 'Teleskop merceğine geçiliyor…' : ''; $('msg').textContent = m; }
+}
+/* main loop */
+let last = performance.now();
+function frame(ts) {
+  const dt = Math.min(.1, (ts - last) / 1000); last = ts; ST.t += dt;
+  if (ST.anim) { const a = ST.anim, k = clamp((ts - a.t0) / a.dur, 0, 1), s = ease(k); ST.ra = a.ra0 + a.dra * s; ST.dec = a.dec0 + a.ddec * s; ST.zoom = ST.zT = clamp(Math.exp(lerp(a.l0, a.l1, s) - a.dip * Math.sin(Math.PI * k)), 1, ZMAX); if (k >= 1) ST.anim = null; }
+  else { const l = Math.log(ST.zoom), lt = Math.log(ST.zT); ST.zoom = Math.exp(l + (lt - l) * (1 - Math.exp(-dt * 8))); }
+  ST.ra = (ST.ra + TAU) % TAU;
+  const t = ST.tgt; if (t && !ST.anim && !ST.sensor && ST.zoom > 8 && !drag) { const dd = angDist(ST.ra, ST.dec, t.ra, t.dec); if (dd < fovDeg() * .35) { const k = 1 - Math.exp(-dt * 2.5); let dr = t.ra - ST.ra; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); ST.ra += dr * k; ST.dec += (t.dec - ST.dec) * k; } }
+  if (ST.sensor) applySensor(); else { setBasisEq(); ST._sensInit = false; }
+  const e = smooth(6, 45, ST.zoom), W = ST.W, H = ST.H;
+  if (ST.cam) { VID.style.opacity = String(1 - e); VID.style.transform = `scale(${1 + Math.min(1.5, (ST.zoom - 1) * .06)})`; }
+  X.setTransform(ST.dpr, 0, 0, ST.dpr, 0, 0); X.clearRect(0, 0, W, H);
+  drawBackground(e);
+  const amp = .35 * Math.min(1, ST.zoom / 120) * (ST.tgt && ST.tgt.kind === 'body' ? 1 : .5), sx = amp * (Math.sin(ST.t * 7.3) + Math.sin(ST.t * 13.1) * .5), sy = amp * (Math.sin(ST.t * 6.1 + 1) + Math.sin(ST.t * 11.7) * .5);
+  X.save(); X.translate(sx, sy); drawDeepField(); drawStars(); drawTargets(); X.restore();
+  if (ST.exp < 1) { X.fillStyle = `rgba(0,0,0,${(1 - ST.exp) * .85})`; X.fillRect(0, 0, W, H); }
+  drawGuide(); drawGrid(e); drawEyepiece(e); telemetry(ts);
+  requestAnimationFrame(frame);
+}
+/* boot: staged texture generation */
+function boot() {
+  ST.t0 = Date.now(); updatePositions(); setInterval(() => { updatePositions(); if (ST.tgt) renderInfo(); }, 20000);
+  const [ra, dec] = home(); ST.ra = ra; ST.dec = dec; buildList();
+  const jobs = [
+    ['Jüpiter', () => ST.sphere.jupiter = new Sphere(384, jupiterTex(), { aurora: true, limb: .5 })], ['Satürn', () => ST.sphere.saturn = new Sphere(384, saturnTex(), { limb: .45 })], ['Mars', () => { const s = ST.sphere.mars = new Sphere(384, marsTex(), { limb: .25, amb: .02 }); s.setLight(canonLight(TBY.mars)); }],
+    ['Ay', () => TBY.moon._img = renderMoon(canonLight(TBY.moon), 768)], ...TARGETS.filter(t => t.kind === 'gal' || t.kind === 'quintet').map(t => [t.name, () => galaxyFor(t)]), ['Derin alan', () => deepSprites()]
+  ];
+  let i = 0; (function next() { if (i >= jobs.length) { $('msg').textContent = ''; ST.ready = true; return; } $('msg').textContent = `Dokular hazırlanıyor… ${i + 1}/${jobs.length} · ${jobs[i][0]}`; const j = jobs[i++]; setTimeout(() => { try { j[1](); } catch (err) { console.error(err); } next(); }, 30); })();
+  requestAnimationFrame(frame);
+}
+boot();
+</script></body></html>
