@@ -11,6 +11,7 @@ body.night{--ice:#ff5a4a;--amb:#ff8a5a;--dim:#8a3a32;--line:rgba(255,90,74,.25);
 html,body{height:100%;background:var(--bg);color:var(--ice);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;touch-action:none;user-select:none}
 #stage{position:fixed;inset:0}
 #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+#camImg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
 #cv:active{cursor:grabbing}
 body.night #cv{filter:grayscale(1) sepia(1) hue-rotate(-50deg) saturate(5) brightness(.85)}
@@ -41,12 +42,16 @@ input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
 <body>
 <div id="stage">
 <video id="cam" playsinline muted autoplay></video>
+<img id="camImg" alt="">
+<input id="fileIn" type="file" accept="image/*,video/*" capture="environment" style="display:none">
 <canvas id="cv"></canvas>
 </div>
 <div id="top" class="panel">
 <div id="title">◉ TELESKOP &amp; DERİN UZAY</div>
 <button id="bCam">📷 Kamera</button>
+<button id="bShot">🖼 Foto/Video</button>
 <button id="bSens">🧭 Sensör</button>
+<button id="bAuto" class="on">🎯 Otomatik</button>
 <button id="bList">🔭 Hedefler</button>
 <button id="bInst">Hubble</button>
 <button id="bNight">🌙 Gece</button>
@@ -61,6 +66,8 @@ input[type=range]{flex:1;accent-color:var(--amb);min-width:0}
 <div class="r"><span>FOV</span><b id="tFov">—</b></div>
 <div class="r"><span>RA</span><b id="tRa">—</b></div>
 <div class="r"><span>Dec</span><b id="tDec">—</b></div>
+<div class="r"><span>Yük/Az</span><b id="tAlt">—</b></div>
+<div class="r"><span>Konum</span><b id="tLoc">—</b></div>
 <div class="r"><span>Hedef</span><b id="tTgt">—</b></div>
 <div class="r"><span>Mesafe</span><b id="tDist">—</b></div>
 <div class="r"><span>Mod</span><b id="tMode">—</b></div>
@@ -137,7 +144,9 @@ function enu2eq(v, latRad, lstRad) {
   const x = v[1] * -sp + v[2] * cp, y = v[0], z = v[1] * cp + v[2] * sp;
   const c = Math.cos(lstRad), s = Math.sin(lstRad); return [x * c - y * s, x * s + y * c, z];
 }
-const OBS = { lat: 41.0 * D2R, lon: 29.0 };
+const OBS = { lat: 41.0 * D2R, lon: 29.0, src: 'İstanbul (varsayılan)' };
+function altAz(v) { const th = lstDeg(jdNow(), OBS.lon) * D2R, c = Math.cos(th), s = Math.sin(th), x = v[0] * c + v[1] * s, y = -v[0] * s + v[1] * c, z = v[2], sp = Math.sin(OBS.lat), cp = Math.cos(OBS.lat), N = -sp * x + cp * z, U = cp * x + sp * z; return { alt: Math.asin(clamp(U / Math.hypot(x, y, z), -1, 1)) / D2R, az: (Math.atan2(y, N) / D2R + 360) % 360 }; }
+const CARD = a => ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'][Math.round(a / 45) % 8];
 
 /* ============ TARGETS ============ */
 const BRIGHT = [ // name, RA h, Dec °, mag, colour idx (0 blue … 4 red)
@@ -164,6 +173,8 @@ const TARGETS = [
   { id: 'quintet', name: 'Stephan Beşlisi', sub: 'Galaksi grubu', kind: 'quintet', ra: 339.0 * D2R, dec: 33.96 * D2R, fill: .5, dist: '290 milyon ışık yılı', info: 'Pegasus takımyıldızında beş galaksilik kompakt grup; çarpışma şok dalgaları ve gaz iplikleri JWST ile ayrıntılı görüntülendi.' },
   { id: 'hudf', name: 'Derin Alan (Deep Field)', sub: 'Uzak galaksiler', kind: 'deep', ra: 53.16 * D2R, dec: -27.78 * D2R, fill: .3, dist: '≈ 13 milyar ışık yılı', info: 'Boş görünen bir gökyüzü yamasında binlerce galaksi: her bir benek bir galaksi, kimi evrenin ilk milyar yılından.' }
 ];
+const SCOL = ['mavi-beyaz', 'beyaz', 'sarı-beyaz', 'turuncu', 'kırmızı'];
+BRIGHT.forEach((b, i) => { if (b[3] < 2.15) TARGETS.push({ id: 'star' + i, name: b[0], sub: 'Yıldız · ' + b[3].toFixed(1) + ' mag', kind: 'star', ra: b[1] * 15 * D2R, dec: b[2] * D2R, fill: .3, dist: '—', info: `${b[0]}: görünür parlaklığı ${b[3].toFixed(2)} kadir, rengi ${SCOL[b[4]]}. Yakınlaştıkça teleskop optiğinin kırınım ışınları belirginleşir.` }); });
 const TBY = {}; TARGETS.forEach(t => TBY[t.id] = t);
 /* ============ PROCEDURAL TEXTURES ============ */
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -452,7 +463,7 @@ function drawBodyDisc(t, R) {
 function drawTargets() {
   const W = ST.W, H = ST.H, fov = fovDeg();
   for (const t of TARGETS) {
-    const p = proj(t.v); if (!p) continue; let R = bodyRadiusPx(t); if (t.kind === 'deep') R = 4; if (p[0] < -R * 2.5 - 40 || p[0] > W + R * 2.5 + 40 || p[1] < -R * 2.5 - 40 || p[1] > H + R * 2.5 + 40) continue;
+    if (t.kind === 'star' && ST.tgt !== t) continue; const p = proj(t.v); if (!p) continue; let R = bodyRadiusPx(t); if (t.kind === 'deep') R = 4; if (p[0] < -R * 2.5 - 40 || p[0] > W + R * 2.5 + 40 || p[1] < -R * 2.5 - 40 || p[1] > H + R * 2.5 + 40) continue;
     const sel = ST.tgt === t; let drawn = false;
     X.save(); X.translate(p[0], p[1]);
     if (t.kind === 'body') {
@@ -477,7 +488,7 @@ function drawTargets() {
 function drawGuide() {
   const t = ST.tgt; if (!ST.sensor || !t) return; const p = proj(t.v), W = ST.W, H = ST.H, m = 30; if (p && p[0] > m && p[0] < W - m && p[1] > m && p[1] < H - m) return;
   const x = dot(t.v, ST.r), y = dot(t.v, ST.u), an = Math.atan2(-y, x), R = minDim() * .36, cx = W / 2 + Math.cos(an) * R, cy = H / 2 + Math.sin(an) * R, dd = angDist(ST.ra, ST.dec, t.ra, t.dec);
-  X.save(); X.translate(cx, cy); X.rotate(an); X.fillStyle = '#ffb454'; X.beginPath(); X.moveTo(16, 0); X.lineTo(-8, -10); X.lineTo(-8, 10); X.closePath(); X.fill(); X.rotate(-an); X.font = '11px ui-monospace,monospace'; X.textAlign = 'center'; X.fillText(t.name + ' · ' + dd.toFixed(0) + '°', 0, 26); X.restore();
+  X.save(); X.translate(cx, cy); X.rotate(an); X.fillStyle = '#ffb454'; X.beginPath(); X.moveTo(16, 0); X.lineTo(-8, -10); X.lineTo(-8, 10); X.closePath(); X.fill(); X.rotate(-an); X.font = '11px ui-monospace,monospace'; X.textAlign = 'center'; const aa = altAz(t.v); X.fillText(t.name + ' · ' + dd.toFixed(0) + '°', 0, 26); X.fillStyle = aa.alt < 0 ? '#ff7a6a' : '#9fd8ff'; X.fillText(aa.alt < 0 ? 'ufuk altında (' + aa.alt.toFixed(0) + '°)' : 'yük ' + aa.alt.toFixed(0) + '° · ' + CARD(aa.az), 0, 40); X.restore();
 }
 /* ============ OVERLAYS ============ */
 const STEPS = [30, 10, 5, 2, 1, .5, .25, .1, .05, .02, .01, .005, .002, .001, .0005, .0002];
@@ -519,18 +530,19 @@ function flyTo(ra, dec, z1, dur) {
 }
 function approachZoom(t) { return clamp(BASE_FOV / (t.fill * 1.45), 2, ZMAX); }
 function select(t, go) {
-  ST.tgt = t; renderInfo(); $('list').style.display = 'none'; $('bList').classList.remove('on');
+  if (go !== false) ST.auto = false; ST.tgt = t; renderInfo(); $('list').style.display = 'none'; $('bList').classList.remove('on');
   if (t && go !== false) flyTo(t.ra, t.dec, approachZoom(t));
 }
 function renderInfo() {
   const t = ST.tgt, el = $('info'); if (!t) { el.style.display = 'none'; return; } let ex = '';
   if (t.kind === 'body') { ex = `<p>Mesafe: <b style="color:var(--amb)">${t.dist}</b></p>`; if (t.id === 'moon' || t.id === 'mars' || t.id === 'jupiter' || t.id === 'saturn') ex += `<p>Aydınlanma: <b style="color:var(--amb)">${(t.illum * 100).toFixed(0)}%</b></p>`; if (t.id === 'saturn') ex += '<p>Halka eğimi görsel olarak en az 10° gösterilir.</p>'; }
   else ex = `<p>Mesafe: <b style="color:var(--amb)">${t.dist || '—'}</b></p>`;
+  const aa = altAz(t.v); ex += `<p>Konum: <b style="color:var(--amb)">${aa.alt < 0 ? 'ufuk altında' : 'yükseklik ' + aa.alt.toFixed(0) + '°'} · ${CARD(aa.az)} (${aa.az.toFixed(0)}°)</b></p>`;
   el.innerHTML = `<h3>${t.name}</h3><div class="h">${t.sub}</div><p>${t.info}</p>${ex}<p style="color:var(--dim);font-size:10px">Nesne boyutları görsel amaçla büyütülmüştür; konumlar o anki gerçek efemerisle hesaplanır.</p>`; el.style.display = 'block';
 }
 function buildList(filter) {
   const box = $('items'); box.innerHTML = ''; const f = (filter || '').toLowerCase();
-  TARGETS.filter(t => !f || (t.name + t.sub).toLowerCase().includes(f)).forEach(t => { const d = document.createElement('div'); d.className = 'it'; d.innerHTML = `<span>${t.name}</span><small>${t.sub}</small>`; d.onclick = () => select(t, true); box.appendChild(d); });
+  TARGETS.filter(t => f ? (t.name + t.sub).toLowerCase().includes(f) : t.kind !== 'star').forEach(t => { const d = document.createElement('div'); d.className = 'it'; const aa = altAz(t.v); d.innerHTML = `<span>${t.name}</span><small>${aa.alt < 0 ? '↓ ufuk altı' : '↑ ' + aa.alt.toFixed(0) + '° ' + CARD(aa.az)}</small>`; d.onclick = () => select(t, true); box.appendChild(d); });
 }
 function setZoomT(z) { ST.zT = clamp(z, 1, ZMAX); ST.anim = null; }
 /* camera */
@@ -540,12 +552,16 @@ async function startCam() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('yok');
     const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
     ST.stream = s; VID.srcObject = s; await VID.play().catch(() => { }); VID.style.display = 'block'; ST.cam = true; $('bCam').classList.add('on'); $('bCam').textContent = '📷 Kamera: Açık'; toast('Canlı kamera bağlandı. Telefonu çevirdikçe gökyüzü otomatik döner.');
-  } catch (err) { ST.cam = false; VID.style.display = 'none'; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera'; toast('Kamera kullanılamıyor → Simüle edilmiş gözlemevi kamerası aktif.', 4200); }
+  } catch (err) {
+    ST.cam = false; VID.style.display = 'none'; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera';
+    const framed = window.top !== window, nm = err && err.name || 'Hata';
+    toast(framed && (nm === 'NotAllowedError' || nm === 'SecurityError' || nm === 'Error') ? 'Bu önizleme çerçevesi canlı kamerayı engelliyor (' + nm + '). Sayfayı tek başına (kendi sekmesinde/dosya olarak) açın ya da 🖼 Foto/Video ile telefonun kamerasından çekin. Şimdilik simüle gözlemevi aktif.' : 'Kamera açılamadı (' + nm + '): izin verilmemiş veya kamera yok. Simüle gözlemevi aktif.', 10000);
+  }
 }
-function stopCam() { if (ST.stream) ST.stream.getTracks().forEach(t => t.stop()); ST.stream = null; VID.srcObject = null; VID.style.display = 'none'; ST.cam = false; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera'; toast('Simüle edilmiş gözlemevi kamerası'); }
+function stopCam() { if (ST.stream) ST.stream.getTracks().forEach(t => t.stop()); ST.stream = null; VID.srcObject = null; VID.removeAttribute('src'); VID.style.display = 'none'; $('camImg').style.display = 'none'; ST.cam = false; $('bCam').classList.remove('on'); $('bCam').textContent = '📷 Kamera'; toast('Simüle edilmiş gözlemevi kamerası'); }
 let ORI = null, sensorWanted = false, sensorBound = false, gotAbs = false, wl = null;
 async function enableSensor(on) {
-  sensorWanted = on; if (!on) { ST.sensor = false; $('bSens').classList.remove('on'); if (wl) { try { wl.release(); } catch (e) { } wl = null; } return; }
+  if (on) getLoc(false); sensorWanted = on; if (!on) { ST.sensor = false; $('bSens').classList.remove('on'); if (wl) { try { wl.release(); } catch (e) { } wl = null; } return; }
   try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') { sensorWanted = false; toast('Hareket sensörü izni verilmedi; parmakla gezinebilirsiniz.'); return; } } } catch (e) { }
   if (!sensorBound) {
     sensorBound = true;
@@ -563,6 +579,17 @@ function applySensor() {
   if (!ST._sensInit) { ST.f = f; ST.u = u; ST._sensInit = true; }
   ST.f = norm(ST.f.map((v, i) => v + (f[i] - v) * k)); ST.u = norm(ST.u.map((v, i) => v + (u[i] - v) * k)); ST.u = norm(ST.u.map((v, i) => v - dot(ST.u, ST.f) * ST.f[i])); ST.r = norm(cross(ST.f, ST.u)); const rd = raDec(ST.f); ST.ra = rd[0]; ST.dec = rd[1];
 }
+/* auto aim */
+let AUTO = true, dwell = { t: null, c: 0 }, away = 0;
+$('bAuto').onclick = () => { AUTO = !AUTO; $('bAuto').classList.toggle('on', AUTO); toast(AUTO ? 'Otomatik hedef: telefonu çevirdiğiniz nesne seçilir ve yakınlaşılır.' : 'Otomatik hedef kapalı.'); };
+function autoAim(dt) {
+  if (!ST.sensor || !AUTO || ST.anim) return; const fov = fovDeg(); let best = null, bd = 1e9;
+  for (const t of TARGETS) { if (t.kind === 'deep' && ST.tgt !== t) continue; const d = Math.acos(clamp(dot(t.v, ST.f), -1, 1)) / D2R; if (d < bd) { bd = d; best = t; } }
+  const thr = ST.tgt ? Math.max(fov * .3, .4) : clamp(fov * .09, .5, 5);
+  if (best && bd < thr) { away = 0; if (dwell.t === best) dwell.c += dt; else { dwell.t = best; dwell.c = 0; } if (dwell.c > .7) { if (ST.tgt !== best) { ST.auto = true; select(best, false); } if (ST.zT < approachZoom(best) * .9) flyTo(ST.ra, ST.dec, approachZoom(best), 1800); ST.lockOn = best; } }
+  else { dwell.t = null; dwell.c = 0; if (ST.tgt && ST.auto) { const d = Math.acos(clamp(dot(ST.tgt.v, ST.f), -1, 1)) / D2R; if (d > Math.max(fov * .75, 1.2)) { away += dt; if (away > .6) { ST.lockOn = null; ST.tgt = null; renderInfo(); flyTo(ST.ra, ST.dec, 1, 1400); away = 0; } } else away = 0; } }
+}
+function softLock() { const t = ST.lockOn; if (!t || !ST.sensor || ST.tgt !== t) return; const d = Math.acos(clamp(dot(t.v, ST.f), -1, 1)) / D2R; if (d < fovDeg() * .5) { const w = .85; ST.f = norm(ST.f.map((v, i) => v + (t.v[i] - v) * w)); ST.u = norm(ST.u.map((v, i) => v - dot(ST.u, ST.f) * ST.f[i])); ST.r = norm(cross(ST.f, ST.u)); const rd = raDec(ST.f); ST.ra = rd[0]; ST.dec = rd[1]; } }
 /* input */
 const ptrs = new Map(); let drag = null, pinch0 = 0, pz0 = 1;
 CV.addEventListener('pointerdown', e => { CV.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, moved: 0 }; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); pz0 = ST.zT; } });
@@ -586,16 +613,20 @@ $('q').oninput = e => buildList(e.target.value);
 $('bNight').onclick = () => { ST.night = !ST.night; document.body.classList.toggle('night', ST.night); VID.style.filter = ST.night ? 'grayscale(1) sepia(1) hue-rotate(-50deg) saturate(5) brightness(.8)' : 'none'; $('bNight').classList.toggle('on', ST.night); };
 $('bInst').onclick = () => { ST.ir = !ST.ir; $('bInst').textContent = ST.ir ? 'JWST' : 'Hubble'; $('bInst').classList.toggle('on', ST.ir); toast(ST.ir ? 'JWST: yakın-kızılötesi, 6 kollu kırınım ışınları' : 'Hubble: görünür ışık, 4 kollu kırınım ışınları'); };
 $('bCam').onclick = () => ST.cam ? stopCam() : startCam();
+$('bShot').onclick = () => $('fileIn').click();
+$('fileIn').onchange = e => { const f = e.target.files && e.target.files[0]; if (!f) return; const url = URL.createObjectURL(f); if (ST.stream) { ST.stream.getTracks().forEach(t => t.stop()); ST.stream = null; } VID.srcObject = null; VID.style.display = 'none'; $('camImg').style.display = 'none';
+  if (f.type.startsWith('video')) { VID.src = url; VID.loop = true; VID.muted = true; VID.style.display = 'block'; VID.play().catch(() => { }); } else { $('camImg').src = url; $('camImg').style.display = 'block'; }
+  ST.cam = true; $('bCam').classList.add('on'); $('bCam').textContent = '📷 Kamera: Açık'; toast('Çekilen görüntü arka plana alındı; gökyüzü katmanı üstüne bindirildi.'); e.target.value = ''; };
 $('bSens').onclick = () => enableSensor(!(sensorWanted || ST.sensor));
 function home() { const j = TBY.jupiter; return [j.ra, j.dec]; }
-function reset() { ST.tgt = null; renderInfo(); const [ra, dec] = home(); flyTo(ra, dec, 1, 1600); }
+function reset() { ST.tgt = null; ST.lockOn = null; renderInfo(); const [ra, dec] = home(); flyTo(ra, dec, 1, 1600); }
 $('bReset').onclick = reset;
 /* telemetry */
 let lastTel = 0;
 function telemetry(ts) {
   if (ts - lastTel < 120) return; lastTel = ts; const fov = fovDeg(), t = ST.tgt;
   $('tMag').textContent = ST.zoom.toFixed(ST.zoom < 10 ? 1 : 0) + '×'; $('tFl').textContent = Math.round(26 * ST.zoom).toLocaleString('tr-TR') + ' mm'; $('tFov').textContent = fmtAng(fov); $('tRa').textContent = fmtRA(ST.ra); $('tDec').textContent = fmtDec(ST.dec);
-  $('tTgt').textContent = t ? t.name : '—'; $('tDist').textContent = t ? (t.dist || '—') : '—'; $('tMode').textContent = (ST.cam ? 'Canlı Kamera' : 'Simüle Gözlemevi') + ' · ' + (ST.ir ? 'JWST' : 'Hubble');
+  const va = altAz(ST.f); $('tAlt').textContent = va.alt.toFixed(0) + '° / ' + va.az.toFixed(0) + '° ' + CARD(va.az); $('tLoc').textContent = OBS.src; $('tTgt').textContent = t ? t.name : '—'; $('tDist').textContent = t ? (t.dist || '—') : '—'; $('tMode').textContent = (ST.cam ? 'Canlı Kamera' : 'Simüle Gözlemevi') + ' · ' + (ST.ir ? 'JWST' : 'Hubble');
   $('zoom').value = Math.round(Math.log(ST.zoom) / Math.log(ZMAX) * 1000);
   if (ST.ready) { const m = ST.zoom < 3 ? 'Gökyüzünde gezinin; hedeflere dokunun veya Hedefler listesini açın.' : ST.zoom < 40 ? 'Teleskop merceğine geçiliyor…' : ''; $('msg').textContent = m; }
 }
@@ -607,9 +638,9 @@ function frame(ts) {
   else { const l = Math.log(ST.zoom), lt = Math.log(ST.zT); ST.zoom = Math.exp(l + (lt - l) * (1 - Math.exp(-dt * 8))); }
   ST.ra = (ST.ra + TAU) % TAU;
   const t = ST.tgt; if (t && !ST.anim && !ST.sensor && ST.zoom > 8 && !drag) { const dd = angDist(ST.ra, ST.dec, t.ra, t.dec); if (dd < fovDeg() * .35) { const k = 1 - Math.exp(-dt * 2.5); let dr = t.ra - ST.ra; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); ST.ra += dr * k; ST.dec += (t.dec - ST.dec) * k; } }
-  if (ST.sensor) applySensor(); else { setBasisEq(); ST._sensInit = false; }
+  if (ST.sensor) { applySensor(); softLock(); autoAim(dt); } else { setBasisEq(); ST._sensInit = false; }
   const e = smooth(6, 45, ST.zoom), W = ST.W, H = ST.H;
-  if (ST.cam) { VID.style.opacity = String(1 - e); VID.style.transform = `scale(${1 + Math.min(1.5, (ST.zoom - 1) * .06)})`; }
+  if (ST.cam) { for (const el of [VID, $('camImg')]) { el.style.opacity = String(1 - e); el.style.transform = `scale(${1 + Math.min(1.5, (ST.zoom - 1) * .06)})`; } }
   X.setTransform(ST.dpr, 0, 0, ST.dpr, 0, 0); X.clearRect(0, 0, W, H);
   drawBackground(e);
   const amp = .35 * Math.min(1, ST.zoom / 120) * (ST.tgt && ST.tgt.kind === 'body' ? 1 : .5), sx = amp * (Math.sin(ST.t * 7.3) + Math.sin(ST.t * 13.1) * .5), sy = amp * (Math.sin(ST.t * 6.1 + 1) + Math.sin(ST.t * 11.7) * .5);
@@ -619,7 +650,11 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 /* boot: staged texture generation */
+function getLoc(quiet) {
+  if (!navigator.geolocation) return; try { navigator.geolocation.getCurrentPosition(p => { OBS.lat = p.coords.latitude * D2R; OBS.lon = p.coords.longitude; OBS.src = `GPS ${p.coords.latitude.toFixed(2)}°, ${p.coords.longitude.toFixed(2)}°`; toast('Konum alındı: gökyüzü bulunduğunuz yere göre hesaplanıyor.'); }, () => { if (!quiet) toast('Konum izni yok; İstanbul varsayıldı.'); }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 }); } catch (e) { }
+}
 function boot() {
+  getLoc(true);
   ST.t0 = Date.now(); updatePositions(); setInterval(() => { updatePositions(); if (ST.tgt) renderInfo(); }, 20000);
   const [ra, dec] = home(); ST.ra = ra; ST.dec = dec; buildList();
   const jobs = [
